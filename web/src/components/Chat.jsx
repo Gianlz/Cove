@@ -182,7 +182,7 @@ export default function Chat({
             </button>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-xl border border-line bg-card px-3 py-2 transition-colors duration-200 focus-within:border-[rgba(232,232,230,0.3)]">
+        <div className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 transition-colors duration-200 focus-within:border-[rgba(232,232,230,0.2)]">
           <button
             onClick={() => fileInput.current.click()}
             title="Attach image or file"
@@ -201,7 +201,7 @@ export default function Chat({
             onKeyDown={onKeyDown}
             placeholder={`Message ${channel.kind === "dm" ? title : "#" + title}`}
             aria-label="Message input"
-            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-txt outline-none placeholder:text-mute"
+            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-txt leading-6 outline-none placeholder:text-mute"
           />
           <button
             onClick={send}

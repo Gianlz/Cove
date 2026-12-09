@@ -79,8 +79,8 @@ body {
 }
 
 :focus-visible {
-  outline: 1.5px solid rgba(232, 232, 230, 0.45);
-  outline-offset: 2px;
+  outline: 1.5px solid rgba(232, 232, 230, 0.3);
+  outline-offset: 1px;
 }
 
 /* ── motion: theme timings — 280ms snappy fades, small lifts ── */
