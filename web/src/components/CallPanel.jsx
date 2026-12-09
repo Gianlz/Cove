@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import { IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconVideo, IconVideoOff, IconX } from "./icons";
+import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff } from "./icons";
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
@@ -16,6 +16,9 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   const [videoPeers, setVideoPeers] = useState([]); // peer ids currently sending video
   const [screenPeers, setScreenPeers] = useState([]); // peer ids currently screen sharing
   const [expanded, setExpanded] = useState(null); // spotlight: {id?, label, stream}
+  const [win, setWin] = useState(null); // spotlight window geometry; null = maximized
+  const winRef = useRef(null);
+  const lastWin = useRef(null);
   const [localVideo, setLocalVideo] = useState(null);
   const [err, setErr] = useState("");
 
@@ -106,6 +109,11 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     const onKey = (e) => e.key === "Escape" && setExpanded(null);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
+
+  // a fresh spotlight always opens maximized
+  useEffect(() => {
+    setWin(null);
   }, [expanded]);
 
   // acquire the mic on mount; release everything on unmount
@@ -240,6 +248,57 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     }
     setLocalVideo(camStream.current || null);
     setSharing(false);
+  }
+
+  // drag/resize the spotlight window; the first move materializes its geometry
+  // from the live rect, so it works the same whether maximized or already sized
+  function beginGesture(e, mode) {
+    if (e.button !== 0 || !winRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const start = winRef.current.getBoundingClientRect();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+    const move = (ev) => {
+      const dx = ev.clientX - sx;
+      const dy = ev.clientY - sy;
+      if (mode === "move") {
+        // keep 80px on screen so the window can always be grabbed back
+        setWin({
+          w: start.width,
+          h: start.height,
+          x: clamp(start.left + dx, 80 - start.width, window.innerWidth - 80),
+          y: clamp(start.top + dy, 0, window.innerHeight - 40),
+        });
+      } else {
+        setWin({
+          x: start.left,
+          y: start.top,
+          w: mode === "e" || mode === "se" ? clamp(start.width + dx, 320, window.innerWidth - start.left) : start.width,
+          h: mode === "s" || mode === "se" ? clamp(start.height + dy, 200, window.innerHeight - start.top) : start.height,
+        });
+      }
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  function toggleMax() {
+    if (win) {
+      lastWin.current = win;
+      setWin(null);
+    } else if (lastWin.current) {
+      setWin(lastWin.current);
+    } else {
+      const w = Math.min(960, window.innerWidth - 64);
+      const h = Math.round((w * 9) / 16);
+      setWin({ x: Math.round((window.innerWidth - w) / 2), y: Math.round((window.innerHeight - h) / 2), w, h });
+    }
   }
 
   const peerTile = (p) => {
@@ -395,29 +454,46 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       </div>
       </div>
       {expanded && (
-        // spotlight overlay: same MediaStream, muted — audio keeps playing from the panel
-        <div
-          className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-deep/90 p-6 backdrop-blur-sm"
-          onClick={() => setExpanded(null)}
-        >
-          <div className="pop-in w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
-            <video
-              autoPlay
-              playsInline
-              muted
-              ref={(el) => el && (el.srcObject = expanded.stream)}
-              className="max-h-[80vh] w-full rounded-xl bg-deep object-contain shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
-            />
-            <div className="mt-2 flex items-center justify-between font-ui text-sm text-dim">
-              <span>{expanded.label}</span>
+        // spotlight: same MediaStream, muted — audio keeps playing from the panel
+        <div className="fade-in fixed inset-0 z-50 bg-deep/90 backdrop-blur-sm" onClick={() => setExpanded(null)}>
+          <div
+            ref={winRef}
+            className="pop-in absolute flex flex-col overflow-hidden rounded-xl bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
+            style={win ? { left: win.x, top: win.y, width: win.w, height: win.h } : { left: 16, top: 16, right: 16, bottom: 16 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              onPointerDown={(e) => beginGesture(e, "move")}
+              className="flex h-10 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-3 active:cursor-grabbing"
+            >
+              <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-ok" />
+              <span className="truncate font-ui text-xs font-semibold uppercase tracking-widest text-bright">{expanded.label}</span>
+              <div className="flex-1" />
               <button
-                onClick={() => setExpanded(null)}
-                aria-label="Close spotlight"
-                className="flex h-8 items-center gap-2 rounded-lg border border-line bg-pop px-3 text-xs transition hover:border-white/20 hover:text-bright"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={toggleMax}
+                title={win ? "Restore size" : "Maximize"}
+                aria-label={win ? "Restore size" : "Maximize"}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
               >
-                <IconX className="h-3 w-3" />
-                Close (Esc)
+                {win ? <IconRestore className="h-4 w-4" /> : <IconMaximize className="h-4 w-4" />}
               </button>
+            </div>
+            <div className="relative min-h-0 flex-1 bg-deep">
+              <video
+                autoPlay
+                playsInline
+                muted
+                onDoubleClick={toggleMax}
+                ref={(el) => el && (el.srcObject = expanded.stream)}
+                className="h-full w-full object-contain"
+              />
+              {/* resize zones: right edge, bottom edge, corner (with a subtle grip) */}
+              <div onPointerDown={(e) => beginGesture(e, "e")} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize touch-none" />
+              <div onPointerDown={(e) => beginGesture(e, "s")} className="absolute inset-x-0 bottom-0 z-10 h-2 cursor-ns-resize touch-none" />
+              <div onPointerDown={(e) => beginGesture(e, "se")} className="absolute bottom-0 right-0 z-20 flex h-4 w-4 cursor-nwse-resize touch-none items-end justify-end">
+                <span aria-hidden="true" className="m-1 h-2 w-2 border-b border-r border-white/25" />
+              </div>
             </div>
           </div>
         </div>
