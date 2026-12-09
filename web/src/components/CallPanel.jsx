@@ -7,10 +7,13 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, audioEl, videoEl}
   const micStream = useRef(null);
   const camStream = useRef(null);
+  const screenStream = useRef(null);
   const [ready, setReady] = useState(false);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [videoPeers, setVideoPeers] = useState([]); // peer ids currently sending video
+  const [screenPeers, setScreenPeers] = useState([]); // peer ids currently screen sharing
   const [localVideo, setLocalVideo] = useState(null);
   const [err, setErr] = useState("");
 
@@ -29,7 +32,10 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     pcs.current.set(p.id, entry);
 
     micStream.current?.getTracks().forEach((t) => pc.addTrack(t, micStream.current));
-    if (camOn && camStream.current) {
+    // a peer that joins mid-share gets the screen, not the camera
+    if (screenStream.current) {
+      pc.addTrack(screenStream.current.getVideoTracks()[0], screenStream.current);
+    } else if (camOn && camStream.current) {
       pc.addTrack(camStream.current.getVideoTracks()[0], camStream.current);
     }
 
@@ -105,6 +111,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       pcs.current.clear();
       micStream.current?.getTracks().forEach((t) => t.stop());
       camStream.current?.getTracks().forEach((t) => t.stop());
+      screenStream.current?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -128,6 +135,9 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
           await pc.addIceCandidate(data.candidate);
         } else if (data.videoOff) {
           setVideoPeers((v) => v.filter((id) => id !== from));
+          setScreenPeers((s) => s.filter((id) => id !== from));
+        } else if (data.screen !== undefined) {
+          setScreenPeers((s) => (data.screen ? (s.includes(from) ? s : [...s, from]) : s.filter((id) => id !== from)));
         }
       } catch (e) {
         console.error("signal failed", e);
@@ -143,31 +153,76 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
 
   async function toggleVideo() {
     if (camOn) {
-      for (const [id, entry] of pcs.current) {
-        for (const sender of entry.pc.getSenders()) {
-          if (sender.track?.kind === "video") {
-            sender.track.stop();
-            entry.pc.removeTrack(sender);
-            signal(id, { videoOff: true });
+      if (!screenStream.current) {
+        for (const [id, entry] of pcs.current) {
+          for (const sender of entry.pc.getSenders()) {
+            if (sender.track?.kind === "video") {
+              sender.track.stop();
+              entry.pc.removeTrack(sender);
+              signal(id, { videoOff: true });
+            }
           }
         }
+        setLocalVideo(null);
       }
+      // while sharing, the screen track holds the video slot; the camera just
+      // stops as a source, and stopping the share later falls back to no video
       camStream.current?.getTracks().forEach((t) => t.stop());
       camStream.current = null;
-      setLocalVideo(null);
       setCamOn(false);
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
       camStream.current = stream;
-      const track = stream.getVideoTracks()[0];
-      pcs.current.forEach(({ pc }) => pc.addTrack(track, stream));
-      setLocalVideo(stream);
+      if (!screenStream.current) {
+        pcs.current.forEach(({ pc }) => pc.addTrack(stream.getVideoTracks()[0], stream));
+        setLocalVideo(stream);
+      }
       setCamOn(true);
     } catch (e) {
       setErr("Camera unavailable: " + e.message);
     }
+  }
+
+  async function toggleScreen() {
+    if (screenStream.current) return stopScreenShare();
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      screenStream.current = stream;
+      const track = stream.getVideoTracks()[0];
+      track.onended = stopScreenShare; // browser's own "Stop sharing" control
+      for (const [id, entry] of pcs.current) {
+        const sender = entry.pc.getSenders().find((s) => s.track?.kind === "video");
+        if (sender) sender.replaceTrack(track); // swap in place, no renegotiation
+        else entry.pc.addTrack(track, stream); // camera was off: needs an offer
+        signal(id, { screen: true });
+      }
+      setLocalVideo(stream);
+      setSharing(true);
+    } catch (e) {
+      if (e.name !== "NotAllowedError") setErr("Screen share failed: " + e.message); // NotAllowedError = picker dismissed
+    }
+  }
+
+  function stopScreenShare() {
+    if (!screenStream.current) return; // guard: onended + button click can both fire
+    screenStream.current.getTracks().forEach((t) => t.stop());
+    screenStream.current = null;
+    const camTrack = camStream.current?.getVideoTracks()[0] || null;
+    for (const [id, entry] of pcs.current) {
+      const sender = entry.pc.getSenders().find((s) => s.track?.kind === "video");
+      if (!sender) continue;
+      if (camTrack) {
+        sender.replaceTrack(camTrack);
+        signal(id, { screen: false });
+      } else {
+        entry.pc.removeTrack(sender);
+        signal(id, { videoOff: true });
+      }
+    }
+    setLocalVideo(camStream.current || null);
+    setSharing(false);
   }
 
   const peerTile = (p) => (
@@ -183,7 +238,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
               if (el && entry.stream.getTracks().length) el.srcObject = entry.stream;
             }
           }}
-          className="h-full w-full object-cover"
+          className={"h-full w-full " + (screenPeers.includes(p.id) ? "object-contain" : "object-cover")}
         />
       ) : (
         <div className="flex h-full items-center justify-center">
@@ -195,6 +250,9 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">
         {p.username}
       </span>
+      {screenPeers.includes(p.id) && (
+        <span className="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">🖥 sharing</span>
+      )}
     </div>
   );
 
@@ -212,13 +270,13 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
 
       <div className="grid grid-cols-2 gap-2">
         <div className="relative aspect-video overflow-hidden rounded-lg bg-[#1e1f22]">
-          {camOn && localVideo ? (
+          {(camOn || sharing) && localVideo ? (
             <video
               autoPlay
               playsInline
               muted
               ref={(el) => el && (el.srcObject = localVideo)}
-              className="h-full w-full -scale-x-100 object-cover"
+              className={"h-full w-full object-cover" + (sharing ? "" : " -scale-x-100")}
             />
           ) : (
             <div className="flex h-full items-center justify-center">
@@ -228,7 +286,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
             </div>
           )}
           <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">
-            {me.username} (you){micOn ? "" : " 🚫"}
+            {me.username} (you){micOn ? "" : " 🚫"}{sharing ? " 🖥" : ""}
           </span>
         </div>
         {peers.map(peerTile)}
@@ -254,6 +312,16 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
           }
         >
           {camOn ? "📹" : "🚫"}
+        </button>
+        <button
+          onClick={toggleScreen}
+          title={sharing ? "Stop screen share" : "Share screen"}
+          className={
+            "h-9 w-9 rounded-full text-sm " +
+            (sharing ? "bg-[#5865f2] text-white hover:bg-[#4752c4]" : "bg-[#2b2d31] text-white hover:bg-[#35373c]")
+          }
+        >
+          🖥
         </button>
         <button
           onClick={onLeave}
