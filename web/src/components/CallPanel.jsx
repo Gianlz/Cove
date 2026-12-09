@@ -14,6 +14,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   const [sharing, setSharing] = useState(false);
   const [videoPeers, setVideoPeers] = useState([]); // peer ids currently sending video
   const [screenPeers, setScreenPeers] = useState([]); // peer ids currently screen sharing
+  const [expanded, setExpanded] = useState(null); // spotlight: {id?, label, stream}
   const [localVideo, setLocalVideo] = useState(null);
   const [err, setErr] = useState("");
 
@@ -90,6 +91,21 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peers, ready]);
+
+  // close the spotlight when its source video dies or the peer leaves the call
+  useEffect(() => {
+    if (!expanded) return;
+    const live = expanded.stream.getVideoTracks().some((t) => t.readyState === "live");
+    const gone = expanded.id != null && !peers.some((p) => p.id === expanded.id);
+    if (!live || gone) setExpanded(null);
+  }, [expanded, peers, videoPeers]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e) => e.key === "Escape" && setExpanded(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
 
   // acquire the mic on mount; release everything on unmount
   useEffect(() => {
@@ -225,39 +241,52 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     setSharing(false);
   }
 
-  const peerTile = (p) => (
-    <div key={p.id} className="relative aspect-video overflow-hidden rounded-lg bg-[#1e1f22]">
-      {videoPeers.includes(p.id) ? (
-        <video
-          autoPlay
-          playsInline
-          ref={(el) => {
-            const entry = pcs.current.get(p.id);
-            if (entry) {
-              entry.videoEl = el;
-              if (el && entry.stream.getTracks().length) el.srcObject = entry.stream;
-            }
-          }}
-          className={"h-full w-full " + (screenPeers.includes(p.id) ? "object-contain" : "object-cover")}
-        />
-      ) : (
-        <div className="flex h-full items-center justify-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#5865f2] text-lg font-bold text-white">
-            {p.username[0].toUpperCase()}
-          </span>
-        </div>
-      )}
-      <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">
-        {p.username}
-      </span>
-      {screenPeers.includes(p.id) && (
-        <span className="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">🖥 sharing</span>
-      )}
-    </div>
-  );
+  const peerTile = (p) => {
+    const hasVideo = videoPeers.includes(p.id);
+    return (
+      <div
+        key={p.id}
+        onClick={
+          hasVideo
+            ? () => setExpanded({ id: p.id, label: p.username, stream: pcs.current.get(p.id)?.stream })
+            : undefined
+        }
+        title={hasVideo ? "Click to expand" : undefined}
+        className={"relative aspect-video overflow-hidden rounded-lg bg-[#1e1f22]" + (hasVideo ? " cursor-pointer" : "")}
+      >
+        {hasVideo ? (
+          <video
+            autoPlay
+            playsInline
+            ref={(el) => {
+              const entry = pcs.current.get(p.id);
+              if (entry) {
+                entry.videoEl = el;
+                if (el && entry.stream.getTracks().length) el.srcObject = entry.stream;
+              }
+            }}
+            className={"h-full w-full " + (screenPeers.includes(p.id) ? "object-contain" : "object-cover")}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#5865f2] text-lg font-bold text-white">
+              {p.username[0].toUpperCase()}
+            </span>
+          </div>
+        )}
+        <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">
+          {p.username}
+        </span>
+        {screenPeers.includes(p.id) && (
+          <span className="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white">🖥 sharing</span>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="fixed bottom-4 left-64 z-40 w-80 rounded-xl bg-[#111214] p-3 shadow-2xl">
+    <>
+      <div className="fixed bottom-4 left-64 z-40 w-80 rounded-xl bg-[#111214] p-3 shadow-2xl">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-semibold text-white">
           {channel.kind === "dm" ? "DM call" : "#" + channel.name} — in call
@@ -269,7 +298,11 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       {!ready && !err && <div className="mb-2 text-xs text-zinc-400">waiting for microphone…</div>}
 
       <div className="grid grid-cols-2 gap-2">
-        <div className="relative aspect-video overflow-hidden rounded-lg bg-[#1e1f22]">
+        <div
+          onClick={(camOn || sharing) && localVideo ? () => setExpanded({ label: me.username + " (you)", stream: localVideo }) : undefined}
+          title={(camOn || sharing) && localVideo ? "Click to expand" : undefined}
+          className={"relative aspect-video overflow-hidden rounded-lg bg-[#1e1f22]" + ((camOn || sharing) && localVideo ? " cursor-pointer" : "")}
+        >
           {(camOn || sharing) && localVideo ? (
             <video
               autoPlay
@@ -331,6 +364,27 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
           📞
         </button>
       </div>
-    </div>
+      </div>
+      {expanded && (
+        // spotlight overlay: same MediaStream, muted — audio keeps playing from the panel
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6" onClick={() => setExpanded(null)}>
+          <div className="w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
+            <video
+              autoPlay
+              playsInline
+              muted
+              ref={(el) => el && (el.srcObject = expanded.stream)}
+              className="max-h-[80vh] w-full rounded-lg bg-black object-contain"
+            />
+            <div className="mt-2 flex items-center justify-between text-sm text-white">
+              <span>{expanded.label}</span>
+              <button onClick={() => setExpanded(null)} className="rounded bg-[#2b2d31] px-2 py-1 hover:bg-[#35373c]">
+                ✕ close (Esc)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
