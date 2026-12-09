@@ -95,7 +95,9 @@ func (n *Node) mux() *http.ServeMux {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.Handle("/", n.serveUI(http.FileServer(http.FS(dist))))
+	// The SPA shell is public (inert without the key-gated API/WS); the app
+	// itself stores the key and shows a key prompt when it has none.
+	mux.Handle("/", http.FileServer(http.FS(dist)))
 	return mux
 }
 
@@ -113,41 +115,6 @@ func (n *Node) requireKey(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r)
 	}
 }
-
-// serveUI gates the app shell: with a valid ?key= it serves the SPA (the
-// frontend stores the key and strips it from the URL); without, it shows a
-// short page pointing at the terminal log.
-func (n *Node) serveUI(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			next.ServeHTTP(w, r) // assets are inert without the key-gated API
-			return
-		}
-		key := r.URL.Query().Get("key")
-		if key != n.uiKey {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(noKeyPage))
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-const noKeyPage = `<!doctype html>
-<html><head><meta charset="utf-8"><title>cove</title>
-<style>
-	body{background:#17181a;color:#e8e8e6;font:14px/1.6 system-ui,sans-serif;
-	    display:grid;place-items:center;height:100vh;margin:0}
-	main{max-width:34rem;padding:2rem;border:1px solid #2a2c30;border-radius:12px;background:#1e2023}
-	code{background:#141517;padding:2px 6px;border-radius:4px}
-	h1{font-size:18px;margin:0 0 8px}
-</style></head>
-<body><main>
-<h1>cove node is running</h1>
-<p>Open the UI with the key printed in the server's terminal:</p>
-<p><code>http://127.0.0.1:8080/?key=…</code></p>
-</main></body></html>`
 
 func (n *Node) wsHub(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")

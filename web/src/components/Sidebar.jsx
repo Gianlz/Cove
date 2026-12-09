@@ -1,23 +1,26 @@
-import { IconHash, IconPlus, IconPower, IconSettings } from "./icons";
+import { IconHash, IconPlus, IconSettings } from "./icons";
 
 const SECTION = "px-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
+
+const Dot = ({ on }) => (
+  <span className={"h-2 w-2 shrink-0 rounded-full " + (on ? "bg-ok" : "bg-line")} title={on ? "online" : "offline"} />
+);
 
 export default function Sidebar({
   me,
   channels,
-  users,
+  friends,
   active,
   connected,
   onSelect,
   onCreateChannel,
   onOpenDM,
   onOpenSettings,
-  onLogout,
 }) {
   const textChannels = channels.filter((c) => c.kind === "text");
   const dms = channels.filter((c) => c.kind === "dm");
   const dmPartnerIds = new Set(dms.map((c) => c.peer?.id).filter(Boolean));
-  const others = users.filter((u) => u.id !== me.id && !dmPartnerIds.has(u.id));
+  const others = friends.filter((f) => !dmPartnerIds.has(f.id));
 
   const row = (ch) => (
     <button
@@ -33,12 +36,13 @@ export default function Sidebar({
     >
       {ch.kind === "dm" ? (
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
-          {(ch.peer?.username || "?")[0].toUpperCase()}
+          {(ch.peer?.name || "?")[0].toUpperCase()}
         </span>
       ) : (
         <IconHash className="h-4 w-4 shrink-0 text-faint" />
       )}
-      <span className="truncate">{ch.kind === "dm" ? ch.peer?.username || "dm" : ch.name}</span>
+      <span className="truncate">{ch.kind === "dm" ? ch.peer?.name || "dm" : ch.name}</span>
+      {ch.kind === "dm" && ch.peer && <span className="ml-auto"><Dot on={ch.peer.online} /></span>}
     </button>
   );
 
@@ -75,16 +79,19 @@ export default function Sidebar({
           <>
             <div className={SECTION + " mb-2 mt-6"}>Start a DM</div>
             <div className="flex flex-col gap-0.5">
-              {others.map((u) => (
+              {others.map((f) => (
                 <button
-                  key={u.id}
-                  onClick={() => onOpenDM(u)}
+                  key={f.id}
+                  onClick={() => onOpenDM(f)}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-mute transition-colors duration-150 hover:bg-white/[0.06] hover:text-dim"
                 >
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
-                    {u.username[0].toUpperCase()}
+                    {f.name[0].toUpperCase()}
                   </span>
-                  <span className="truncate">{u.username}</span>
+                  <span className="truncate">{f.name}</span>
+                  <span className="ml-auto">
+                    <Dot on={f.online} />
+                  </span>
                 </button>
               ))}
             </div>
@@ -95,28 +102,18 @@ export default function Sidebar({
       <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] bg-pop px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-line font-ui text-sm font-bold text-dim">
-            {me.username[0].toUpperCase()}
+            {me.name[0].toUpperCase()}
           </span>
-          <span className="truncate text-sm font-medium text-txt">{me.username}</span>
+          <span className="truncate text-sm font-medium text-txt">{me.name}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            onClick={onOpenSettings}
-            title="Audio & video settings"
-            aria-label="Audio & video settings"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bright"
-          >
-            <IconSettings className="h-4 w-4" />
-          </button>
-          <button
-            onClick={onLogout}
-            title="Log out"
-            aria-label="Log out"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bad"
-          >
-            <IconPower className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          onClick={onOpenSettings}
+          title="Settings"
+          aria-label="Settings"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bright"
+        >
+          <IconSettings className="h-4 w-4" />
+        </button>
       </div>
     </nav>
   );

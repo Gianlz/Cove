@@ -14,4 +14,4 @@ fi
 
 ( cd web && npm install && npm run build )
 go build -o cove .
-echo "built ./cove — run it, then check the log for your invite code"
+echo "built ./cove — run it, then open the URL it prints (includes your UI key)"

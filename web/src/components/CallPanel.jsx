@@ -4,13 +4,14 @@ import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconResto
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
-// lower id is the "polite" peer and yields on offer collisions).
+// lower id is the "polite" peer and yields on offer collisions). No STUN:
+// every peer is on the tailnet, so host candidates are enough.
 //
 // The call UI is a tiny window manager, Hyprland-style: every participant
 // (and the control dock) is a floating window — drag it by the header,
 // resize it from the edges, click to stack it on top, double-click to
 // maximize. Nothing is tiled automatically once you've placed it.
-export default function CallPanel({ panelRef, me, iceServers, channel, peers, settings, sendSignal, onLeave }) {
+export default function CallPanel({ panelRef, me, channel, peers, settings, sendSignal, onLeave }) {
   const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, analyser, videoEl}
   const micStream = useRef(null);
   const camStream = useRef(null);
@@ -51,7 +52,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   }
 
   function createPeer(p) {
-    const pc = new RTCPeerConnection({ iceServers });
+    const pc = new RTCPeerConnection();
     const entry = {
       pc,
       polite: me.id < p.id,
@@ -444,7 +445,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     const entry = isMe ? null : pcs.current.get(p.id);
     const screen = isMe ? sharing : screenPeers.includes(p.id);
     const hasVideo = isMe ? (camOn || sharing) && !!localVideo : videoPeers.includes(p.id);
-    const name = isMe ? me.username : p.username;
+    const name = isMe ? me.name : p.name;
     const talking = !!speaking[key];
     return (
       <div

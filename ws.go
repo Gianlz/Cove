@@ -187,7 +187,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	var blob *BlobInfo
 	if evt.Blob != nil {
 		// the blob must already exist on this node (uploaded via /api/upload)
-		if !n.blobExists(evt.Blob.ID, evt.Blob.Name) {
+		if !n.blobExists(evt.Blob.ID) {
 			c.sendEvent(map[string]any{"type": "error", "message": "blob not found — upload again"})
 			return
 		}

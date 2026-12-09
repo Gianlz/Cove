@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -16,31 +15,16 @@ const (
 	defaultMaxFile  = 2 << 30  // 2 GB
 )
 
-var safeExtRe = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
-
-// blobPath maps a blob id (+optional ext) to its file. Ids are random hex, so
-// the name itself is unguessable; /blobs is keyless and relies on tailnet ACLs.
-func (n *Node) blobPath(id, ext string) string {
-	name := id
-	if ext != "" {
-		name += "." + ext
-	}
-	return filepath.Join(n.blobsDir, name)
+// blobPath maps a blob id to its file. Ids are random hex, so the name
+// itself is unguessable; /blobs is keyless and relies on tailnet ACLs.
+// The extension is not stored: MIME is sniffed from content on serve.
+func (n *Node) blobPath(id string) string {
+	return filepath.Join(n.blobsDir, id)
 }
 
-func safeExt(filename string) string {
-	ext := strings.ToLower(filepath.Ext(filename))
-	ext = strings.TrimPrefix(ext, ".")
-	if !safeExtRe.MatchString(ext) {
-		return ""
-	}
-	return ext
-}
-
-// blobExists checks the bytes are on disk under the id (ext derived from the
-// original filename, same rule as upload).
-func (n *Node) blobExists(id, filename string) bool {
-	_, err := os.Stat(n.blobPath(id, safeExt(filename)))
+// blobExists checks the bytes are on disk under the id.
+func (n *Node) blobExists(id string) bool {
+	_, err := os.Stat(n.blobPath(id))
 	return err == nil
 }
 
@@ -77,8 +61,7 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := randomHex(16)
-	ext := safeExt(header.Filename)
-	dst, err := os.Create(n.blobPath(id, ext))
+	dst, err := os.Create(n.blobPath(id))
 	if err != nil {
 		log.Printf("blob create: %v", err)
 		httpError(w, http.StatusInternalServerError, "server error")
@@ -87,12 +70,12 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 	written, err := io.Copy(dst, io.LimitReader(file, maxSize+1))
 	dst.Close()
 	if err != nil {
-		os.Remove(n.blobPath(id, ext))
+		os.Remove(n.blobPath(id))
 		httpError(w, http.StatusInternalServerError, "server error")
 		return
 	}
 	if written > maxSize {
-		os.Remove(n.blobPath(id, ext))
+		os.Remove(n.blobPath(id))
 		httpError(w, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("file too large (max %d MB for this type)", maxSize>>20))
 		return

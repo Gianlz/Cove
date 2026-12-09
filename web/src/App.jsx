@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getToken, saveToken, clearToken } from "./api";
-import Login from "./components/Login";
+import { api, getKey, clearKey } from "./api";
+import KeyGate from "./components/KeyGate";
+import Onboarding from "./components/Onboarding";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import CallPanel from "./components/CallPanel";
@@ -11,14 +12,15 @@ import { IconMessageSquare } from "./components/icons";
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [iceServers, setIceServers] = useState([]);
+  const [announce, setAnnounce] = useState("");
   const [booting, setBooting] = useState(true);
+  const [keyRejected, setKeyRejected] = useState(false);
   const [channels, setChannels] = useState([]);
-  const [users, setUsers] = useState([]);
+  const [friends, setFriends] = useState([]);
   const [active, setActive] = useState(null);
   const [messages, setMessages] = useState({}); // channelID -> Message[]
   const [connected, setConnected] = useState(false);
-  const [lightbox, setLightbox] = useState(null); // upload URL
+  const [lightbox, setLightbox] = useState(null); // blob URL
   const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -30,16 +32,13 @@ export default function App() {
     });
   }, []);
 
-  // call state
+  // call state: roster is gossiped — call.start carries the other participants
   const [callChannel, setCallChannel] = useState(null);
   const [callPeers, setCallPeers] = useState([]);
-  const [callMembers, setCallMembers] = useState([]);
 
   const wsRef = useRef(null);
   const outboxRef = useRef([]);
   const callRef = useRef(null); // CallPanel imperative handle (onSignal)
-  const stateRef = useRef({}); // latest values for the WS handler
-  stateRef.current = { user, active, channels };
 
   const sendEvent = useCallback((evt) => {
     const ws = wsRef.current;
@@ -47,32 +46,46 @@ export default function App() {
     else outboxRef.current.push(evt);
   }, []);
 
-  const refreshSidebar = useCallback(async () => {
-    const [chs, usrs] = await Promise.all([api("/api/channels"), api("/api/users")]);
-    setChannels(chs);
-    setUsers(usrs);
-    return chs;
+  const upsertFriend = useCallback((f) => {
+    setFriends((prev) => {
+      const i = prev.findIndex((x) => x.id === f.id);
+      if (i < 0) return [...prev, f];
+      const next = [...prev];
+      next[i] = { ...next[i], ...f };
+      return next;
+    });
   }, []);
 
-  // bootstrap: restore session from a stored token
-  useEffect(() => {
-    (async () => {
-      if (!getToken()) {
-        setBooting(false);
+  // bootstrap: validate the stored UI key, then load identity + sidebar
+  const boot = useCallback(async () => {
+    if (!getKey()) {
+      setBooting(false);
+      return;
+    }
+    try {
+      const me = await api("/api/me");
+      setAnnounce(me.announce);
+      if (!me.user) {
+        setBooting(false); // first run: onboarding takes over
         return;
       }
-      try {
-        const me = await api("/api/me");
-        setUser(me.user);
-        setIceServers(me.ice_servers);
-        const chs = await refreshSidebar();
-        setActive(chs.find((c) => c.kind === "text") || chs[0] || null);
-      } catch {
-        clearToken();
+      setUser(me.user);
+      const [chs, frs] = await Promise.all([api("/api/channels"), api("/api/friends")]);
+      setChannels(chs);
+      setFriends(frs);
+      setActive((prev) => prev || chs.find((c) => c.kind === "text") || chs[0] || null);
+    } catch (err) {
+      if (err.status === 401) {
+        clearKey();
+        setKeyRejected(true);
       }
-      setBooting(false);
-    })();
-  }, [refreshSidebar]);
+    }
+    setBooting(false);
+  }, []);
+
+  useEffect(() => {
+    boot();
+  }, [boot]);
 
   const handleEvent = useCallback(
     (evt) => {
@@ -86,22 +99,20 @@ export default function App() {
           });
           break;
         }
-        case "transfer": {
-          setMessages((prev) => {
-            const next = { ...prev };
-            for (const chID of Object.keys(next)) {
-              const idx = next[chID].findIndex((m) => m.upload?.id === evt.upload_id);
-              if (idx >= 0) {
-                const msg = { ...next[chID][idx], transfer: { ...next[chID][idx].transfer, status: evt.status } };
-                next[chID] = [...next[chID].slice(0, idx), msg, ...next[chID].slice(idx + 1)];
-              }
-            }
-            return next;
-          });
+        case "channel.new":
+          setChannels((prev) => (prev.some((c) => c.id === evt.channel.id) ? prev : [...prev, evt.channel]));
           break;
-        }
-        case "error":
-          console.warn("server:", evt.message);
+        case "friend.added":
+          upsertFriend(evt.friend);
+          break;
+        case "peer.online":
+          upsertFriend({ ...evt.friend, online: true });
+          break;
+        case "peer.offline":
+          upsertFriend({ ...evt.friend, online: false });
+          break;
+        case "friend.removed":
+          setFriends((prev) => prev.filter((f) => f.id !== evt.id));
           break;
         case "call.start":
           setCallChannel(evt.channel_id);
@@ -113,18 +124,18 @@ export default function App() {
         case "call.peer-left":
           setCallPeers((p) => p.filter((x) => x.id !== evt.user_id));
           break;
-        case "call.state":
-          setCallMembers(evt.user_ids);
-          break;
         case "call.signal":
           callRef.current?.onSignal(evt.from, evt.data);
           break;
+        case "error":
+          console.warn("node:", evt.message);
+          break;
       }
     },
-    []
+    [upsertFriend]
   );
 
-  // one WebSocket per logged-in user, with reconnect + outbox
+  // one WebSocket per identified user, with reconnect + outbox
   useEffect(() => {
     if (!user) return;
     let closedByUs = false;
@@ -133,7 +144,7 @@ export default function App() {
 
     function connect() {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(getToken())}`);
+      const ws = new WebSocket(`${proto}//${location.host}/ws?key=${encodeURIComponent(getKey())}`);
       wsRef.current = ws;
       ws.onopen = () => {
         setConnected(true);
@@ -167,23 +178,11 @@ export default function App() {
     };
   }, [user, handleEvent]);
 
-  const onAuthed = useCallback(async (me) => {
-    setUser(me.user);
-    setIceServers(me.ice_servers);
-    const chs = await refreshSidebar();
-    setActive(chs.find((c) => c.kind === "text") || chs[0] || null);
-  }, [refreshSidebar]);
-
-  const logout = useCallback(() => {
-    clearToken();
-    location.reload();
-  }, []);
-
   const openChannel = useCallback((ch) => setActive(ch), []);
 
   // Load history the first time a channel becomes active (covers the
-  // initial channel picked at startup too). Empty channels come back as
-  // null from the API; the server orders newest-first, so reverse for display.
+  // initial channel picked at startup too). The node orders newest-first,
+  // so reverse for display.
   const loadedRef = useRef(new Set());
   useEffect(() => {
     if (!active || loadedRef.current.has(active.id)) return;
@@ -202,24 +201,42 @@ export default function App() {
     if (!name) return;
     try {
       await api("/api/channels", { method: "POST", body: { name: name.trim().toLowerCase() } });
-      const chs = await refreshSidebar();
+      const chs = await api("/api/channels");
+      setChannels(chs);
       const ch = chs.find((c) => c.name === name.trim().toLowerCase());
       if (ch) openChannel(ch);
     } catch (e) {
       alert(e.message);
     }
-  }, [refreshSidebar, openChannel]);
+  }, [openChannel]);
 
   const openDM = useCallback(async (other) => {
     try {
       const ch = await api("/api/dm", { method: "POST", body: { user_id: other.id } });
-      const chs = await refreshSidebar();
-      const full = chs.find((c) => c.id === ch.id) || ch;
-      openChannel(full);
+      const chs = await api("/api/channels");
+      setChannels(chs);
+      openChannel(chs.find((c) => c.id === ch.id) || ch);
     } catch (e) {
       alert(e.message);
     }
-  }, [refreshSidebar, openChannel]);
+  }, [openChannel]);
+
+  const addFriend = useCallback(async (addr) => {
+    const f = await api("/api/friends", { method: "POST", body: { addr } });
+    upsertFriend(f);
+  }, [upsertFriend]);
+
+  const removeFriend = useCallback(async (id) => {
+    await api(`/api/friends/${id}`, { method: "DELETE" });
+    setFriends((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
+  const scanTailnet = useCallback(async () => {
+    const { added } = await api("/api/discover", { method: "POST" });
+    for (const f of added || []) upsertFriend(f);
+    // a freshly linked friend may carry channels back to us
+    setChannels(await api("/api/channels"));
+  }, [upsertFriend]);
 
   const joinCall = useCallback(() => {
     if (!active || callChannel) return;
@@ -227,11 +244,10 @@ export default function App() {
   }, [active, callChannel, sendEvent]);
 
   const leaveCall = useCallback(() => {
-    sendEvent({ type: "call.leave" });
+    sendEvent({ type: "call.leave", channel_id: callChannel });
     setCallChannel(null);
     setCallPeers([]);
-    setCallMembers([]);
-  }, [sendEvent]);
+  }, [callChannel, sendEvent]);
 
   if (booting) {
     return (
@@ -243,8 +259,11 @@ export default function App() {
       </div>
     );
   }
+  if (keyRejected || !getKey()) {
+    return <KeyGate rejected={keyRejected} />;
+  }
   if (!user) {
-    return <Login onAuthed={onAuthed} />;
+    return <Onboarding onDone={boot} />;
   }
 
   const callChannelObj = channels.find((c) => c.id === callChannel) || null;
@@ -254,14 +273,13 @@ export default function App() {
       <Sidebar
         me={user}
         channels={channels}
-        users={users}
+        friends={friends}
         active={active}
         connected={connected}
         onSelect={openChannel}
         onCreateChannel={createChannel}
         onOpenDM={openDM}
         onOpenSettings={() => setSettingsOpen(true)}
-        onLogout={logout}
       />
       <main className="flex min-w-0 flex-1 flex-col bg-ink">
         {!connected && active && (
@@ -272,11 +290,12 @@ export default function App() {
         {active ? (
           <Chat
             me={user}
+            announce={announce}
             channel={active}
             messages={messages[active.id] || []}
             connected={connected}
             callActive={callChannel === active.id}
-            callMembers={callMembers.length}
+            callMembers={callChannel === active.id ? callPeers.length + 1 : 0}
             onSend={sendEvent}
             onJoinCall={joinCall}
             onOpenLightbox={setLightbox}
@@ -292,7 +311,6 @@ export default function App() {
         <CallPanel
           panelRef={callRef}
           me={user}
-          iceServers={iceServers}
           channel={callChannelObj}
           peers={callPeers}
           settings={settings}
@@ -301,7 +319,17 @@ export default function App() {
         />
       )}
       {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
-      {settingsOpen && <Settings settings={settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <Settings
+          settings={settings}
+          onChange={updateSettings}
+          friends={friends}
+          onScan={scanTailnet}
+          onAddFriend={addFriend}
+          onRemoveFriend={removeFriend}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

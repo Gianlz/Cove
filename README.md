@@ -1,8 +1,10 @@
 # cove
 
 A small Discord-like chat app for your friends: text channels, DMs, images,
-voice/video calls, and big-file handoff via [croc](https://getcroc.com).
-One Go binary, one SQLite file, one React SPA embedded in the binary.
+and voice/video calls with screen sharing. Serverless — every friend runs
+the same Go binary as a peer node, and the nodes talk to each other over a
+[Tailscale](https://tailscale.com) tailnet. No accounts, no invite codes, no
+central server. One SQLite file per node; one React SPA embedded in the binary.
 
 ## Build
 
@@ -25,27 +27,59 @@ go build -o cove .
 ./cove
 ```
 
-- The **invite code** is printed to the log on first start (or set
-  `COVE_INVITE=yourcode`). Friends need it to register.
-- Data lives in `./data` (SQLite db + `uploads/`). Set `COVE_DATA` to move it.
-- Env vars: `COVE_ADDR` (default `:8080`), `COVE_DATA` (default `./data`),
-  `COVE_CROC_BIN` (default `croc`), `COVE_INVITE`.
+The log prints your announce address, your **UI key**, and a ready-to-open
+URL:
 
-`croc` must be installed on the server for file transfers (optional —
-everything else works without it; file messages just get marked failed).
-
-## HTTPS (required for calls)
-
-Browsers only allow microphone/camera on HTTPS. Easiest: a Cloudflare
-quick tunnel — no account, no config:
-
-```sh
-cloudflared tunnel --url http://localhost:8080
-# → https://<random>.trycloudflare.com  — share this URL with friends
+```
+cove node listening on :8080 (data: ./data)
+  announce: my-laptop.tailnet-1234.ts.net:8080
+  UI key:   8f2c…
+  open:     http://127.0.0.1:8080/?key=8f2c…
 ```
 
-For a stable URL, use a named tunnel (see
-`cloudflared tunnel --help`), pointing the hostname at `http://localhost:8080`.
+Open that URL once. The app stores the key in the browser and strips it from
+the address bar; from then on just open `http://127.0.0.1:8080`. The key
+gates the UI, API, and WebSocket. Paste it into the app if you open it on a
+different browser or device.
+
+- **Open the UI on `127.0.0.1` or `localhost`.** Browsers only allow mic and
+  camera on secure contexts, and `http://<tailnet-name>` is not one. Calls
+  still work: media flows peer-to-peer between browsers; only the UI is
+  local.
+- First run asks for a username (stored locally), then links friends.
+- Data lives in `./data` (SQLite db + `blobs/`). Set `COVE_DATA` to move it.
+- Env vars: `COVE_ADDR` (default `:8080`), `COVE_DATA` (default `./data`),
+  `COVE_ANNOUNCE` (default: your tailnet DNS name, else `127.0.0.1:<port>`).
+
+## Tailscale: the network, identity, and security boundary
+
+1. Install tailscale on every machine and join the same tailnet.
+2. Make sure the ACL allows traffic between friends (e.g. `*:*` within your
+   tailnet group, or at least TCP 8080).
+3. Start cove. That's it.
+
+cove announces its tailnet DNS name and probes every online tailnet device
+for another cove node (`tailscale status --json`). Friends found this way are
+added automatically — on first run (Scan button) and on every startup. The
+manual "add friend by address" field is the fallback for tailnets where the
+CLI isn't installed.
+
+Once two nodes have each other's address, the node with the lower user id
+dials the other; reconnection is automatic with backoff. Messages, channels,
+call invitations, and WebRTC signaling sync between nodes.
+
+## How data moves
+
+- **Messages/channels** sync peer-to-peer with per-peer cursors and
+  backfill; ordering assumes your clocks are NTP-synced.
+- **Images/files** are stored on the node that sent them
+  (`data/blobs/<id>`); friends fetch the bytes from that node when they view
+  the message. If the sender's node is offline, the blob is unavailable
+  until it comes back. Caps: 25 MB images, 2 GB files.
+- **Calls** are mesh WebRTC (audio-first, 2–5 people): one peer connection
+  per participant, signaling through your own node. No STUN needed — the
+  tailnet provides the routes. Screen sharing, green talking rings, and
+  floating/resizable video tiles (Hyprland-style) included.
 
 ## Systemd (optional)
 
@@ -53,8 +87,8 @@ For a stable URL, use a named tunnel (see
 
 ```ini
 [Unit]
-Description=cove chat server
-After=network.target
+Description=cove chat node
+After=network.target tailscaled.service
 
 [Service]
 ExecStart=%h/Documents/cove/cove
@@ -69,24 +103,12 @@ WantedBy=default.target
 systemctl --user daemon-reload && systemctl --user enable --now cove
 ```
 
-## Friends: receiving files
-
-File messages show a croc code. Friends run, in a terminal:
-
-```sh
-croc <code>
-```
-
-(install croc: `curl -L https://getcroc.com/cli/install.sh | bash`).
-Codes expire 6 hours after the file is sent; the file is also always
-downloadable from the message itself.
-
 ## Development
 
 ```sh
-./cove &            # backend on :8080
-cd web && npm run dev   # vite on :5173, proxies /api /uploads /ws to :8080
+./cove &            # node on :8080
+cd web && npm run dev   # vite on :5173, proxies /api /blobs /ws to :8080
 ```
 
-Tests: `go test ./...` (includes a real croc send/receive round-trip;
-skipped automatically if croc isn't installed).
+Tests: `go test ./...` (two in-process nodes exercise sync, gossip, DM
+filtering, and call signaling).

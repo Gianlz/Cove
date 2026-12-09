@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { level, micConstraints } from "../audio";
-import { IconMic, IconMicOff } from "./icons";
+import { IconMic, IconMicOff, IconPlus, IconRadar, IconX } from "./icons";
 
 // Audio & video settings: device pickers, a loopback test with a live level
 // meter, mic processing toggles and the talking sensitivity used by calls.
@@ -21,12 +21,15 @@ function Toggle({ on, onClick, label }) {
   );
 }
 
-export default function Settings({ settings, onChange, onClose }) {
+export default function Settings({ settings, onChange, friends, onScan, onAddFriend, onRemoveFriend, onClose }) {
   const [mics, setMics] = useState([]);
   const [cams, setCams] = useState([]);
   const [monitor, setMonitor] = useState(true); // loopback: hear yourself while testing
   const [meterLevel, setMeterLevel] = useState(0);
   const [err, setErr] = useState("");
+  const [peerAddr, setPeerAddr] = useState("");
+  const [peerErr, setPeerErr] = useState("");
+  const [peerBusy, setPeerBusy] = useState(false);
   const test = useRef(null); // {stream, ctx, src, gain, an, buf}
   const monitorRef = useRef(monitor);
   monitorRef.current = monitor;
@@ -97,6 +100,18 @@ export default function Settings({ settings, onChange, onClose }) {
   const pct = Math.min(100, (meterLevel / METER_MAX) * 100);
   const markerPct = Math.min(100, (settings.threshold / METER_MAX) * 100);
 
+  async function peerAction(fn) {
+    setPeerBusy(true);
+    setPeerErr("");
+    try {
+      await fn();
+    } catch (e) {
+      setPeerErr(e.message);
+    } finally {
+      setPeerBusy(false);
+    }
+  }
+
   const select = (value, list, onPick) => (
     <select value={value} onChange={(e) => onPick(e.target.value)} className="h-8 w-full rounded-lg border border-line bg-pop px-2 text-sm text-txt">
       <option value="">System default</option>
@@ -114,14 +129,14 @@ export default function Settings({ settings, onChange, onClose }) {
       className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-deep/95 p-6 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
-      aria-label="Audio and video settings"
+      aria-label="Settings"
     >
       <div
         className="pop-in w-full max-w-md overflow-hidden rounded-2xl border border-line bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-white/[0.08] px-4 py-3">
-          <h2 className="font-ui text-base font-bold text-bright">Audio & video</h2>
+          <h2 className="font-ui text-base font-bold text-bright">Settings</h2>
           <p className="text-xs text-mute">Devices and processing apply to your next call.</p>
         </div>
 
@@ -187,6 +202,64 @@ export default function Settings({ settings, onChange, onClose }) {
               <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">{settings.threshold.toFixed(3)}</span>
             </div>
             <p className="mt-1 text-xs text-faint">Lower values trip the green talking ring more easily.</p>
+          </section>
+
+          <section>
+            <div className={SECTION}>Peers</div>
+            <div className="flex flex-col gap-1">
+              {friends.length === 0 && <p className="py-1 text-xs text-faint">No friends yet — scan the tailnet or add one by address.</p>}
+              {friends.map((f) => (
+                <div key={f.id} className="flex items-center gap-2">
+                  <span className={"h-2 w-2 shrink-0 rounded-full " + (f.online ? "bg-ok" : "bg-line")} />
+                  <span className="truncate text-sm text-dim">{f.name}</span>
+                  <span className="truncate font-ui text-xs text-faint">{f.addr}</span>
+                  <div className="flex-1" />
+                  <button
+                    onClick={() => peerAction(() => onRemoveFriend(f.id))}
+                    disabled={peerBusy}
+                    title={`Remove ${f.name}`}
+                    aria-label={`Remove ${f.name}`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-mute transition hover:text-bad disabled:opacity-50"
+                  >
+                    <IconX className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+              <div className="mt-2 flex items-center gap-2">
+                <input
+                  value={peerAddr}
+                  onChange={(e) => setPeerAddr(e.target.value)}
+                  placeholder="friend's tailnet hostname"
+                  aria-label="Friend address"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-pop px-2 text-sm text-txt outline-none transition-colors duration-200 placeholder:text-mute focus:border-[rgba(232,232,230,0.35)]"
+                />
+                <button
+                  onClick={() =>
+                    peerAddr.trim() &&
+                    peerAction(async () => {
+                      await onAddFriend(peerAddr.trim());
+                      setPeerAddr("");
+                    })
+                  }
+                  disabled={peerBusy || !peerAddr.trim()}
+                  title="Add friend by address"
+                  aria-label="Add friend by address"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <IconPlus className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => peerAction(onScan)}
+                  disabled={peerBusy}
+                  title="Scan the tailnet for cove nodes"
+                  aria-label="Scan the tailnet for cove nodes"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <IconRadar className="h-4 w-4" />
+                </button>
+              </div>
+              {peerErr && <p className="mt-1 text-xs text-bad">{peerErr}</p>}
+            </div>
           </section>
         </div>
 

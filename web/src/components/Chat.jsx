@@ -23,6 +23,7 @@ function dayLabel(ms) {
 
 export default function Chat({
   me,
+  announce,
   channel,
   messages,
   connected,
@@ -65,14 +66,13 @@ export default function Chat({
   async function send() {
     const body = text.trim();
     if ((!body && !pending) || uploading) return;
-    let uploadId = "";
+    let blob = null;
     if (pending) {
       setUploading(true);
       try {
         const form = new FormData();
         form.append("file", pending.file);
-        const up = await api("/api/upload", { method: "POST", form });
-        uploadId = up.id;
+        blob = await api("/api/upload", { method: "POST", form });
       } catch (e) {
         alert(e.message);
         setUploading(false);
@@ -82,7 +82,7 @@ export default function Chat({
       setPending(null);
       if (fileInput.current) fileInput.current.value = "";
     }
-    onSend({ type: "message", channel_id: channel.id, body: body.slice(0, MAX_BODY), upload_id: uploadId });
+    onSend({ type: "message", channel_id: channel.id, body: body.slice(0, MAX_BODY), ...(blob ? { blob } : {}) });
     setText("");
   }
 
@@ -93,7 +93,7 @@ export default function Chat({
     }
   }
 
-  const title = channel.kind === "dm" ? channel.peer?.username || "direct message" : channel.name;
+  const title = channel.kind === "dm" ? channel.peer?.name || "direct message" : channel.name;
 
   return (
     <>
@@ -140,10 +140,10 @@ export default function Chat({
             const prev = messages[i - 1];
             const grouped =
               prev &&
-              prev.user_id === m.user_id &&
+              prev.sender_id === m.sender_id &&
               m.created_at - prev.created_at < 5 * 60 * 1000 &&
-              !prev.upload &&
-              !m.upload;
+              !prev.blob &&
+              !m.blob;
             const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
             return (
               <div key={m.id}>
@@ -156,7 +156,7 @@ export default function Chat({
                     <div className="h-px flex-1 bg-white/[0.08]" />
                   </div>
                 )}
-                <Message msg={m} me={me} grouped={grouped} onOpenLightbox={onOpenLightbox} />
+                <Message msg={m} announce={announce} grouped={grouped} onOpenLightbox={onOpenLightbox} />
               </div>
             );
           })
