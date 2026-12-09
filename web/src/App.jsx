@@ -166,13 +166,23 @@ export default function App() {
     location.reload();
   }, []);
 
-  const openChannel = useCallback(async (ch) => {
-    setActive(ch);
-    if (!(ch.id in messages)) {
-      const msgs = await api(`/api/channels/${ch.id}/messages?limit=100`);
-      setMessages((prev) => ({ ...prev, [ch.id]: msgs.reverse() }));
-    }
-  }, [messages]);
+  const openChannel = useCallback((ch) => setActive(ch), []);
+
+  // Load history the first time a channel becomes active (covers the
+  // initial channel picked at startup too). Empty channels come back as
+  // null from the API; the server orders newest-first, so reverse for display.
+  const loadedRef = useRef(new Set());
+  useEffect(() => {
+    if (!active || loadedRef.current.has(active.id)) return;
+    loadedRef.current.add(active.id);
+    api(`/api/channels/${active.id}/messages?limit=100`)
+      .then((msgs) =>
+        setMessages((prev) =>
+          active.id in prev ? prev : { ...prev, [active.id]: (msgs || []).reverse() }
+        )
+      )
+      .catch(() => loadedRef.current.delete(active.id)); // allow retry on re-click
+  }, [active]);
 
   const createChannel = useCallback(async () => {
     const name = prompt("New channel name (lowercase letters, numbers, dashes):");
