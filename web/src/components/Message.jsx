@@ -61,7 +61,7 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
               src={msg.upload.url}
               alt={msg.upload.name}
               onClick={() => onOpenLightbox(msg.upload.url)}
-              className="max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/5 transition hover:ring-white/15"
+              className="max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/10 transition hover:ring-white/20"
             />
           </div>
         )}
