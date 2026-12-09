@@ -221,7 +221,14 @@ export default function App() {
   }, [sendEvent]);
 
   if (booting) {
-    return <div className="flex h-full items-center justify-center bg-[#1e1f22] text-zinc-400">loading…</div>;
+    return (
+      <div className="flex h-full items-center justify-center bg-ink">
+        <span className="fade-in font-ui text-lg font-bold tracking-tight text-bright">
+          cove<span className="text-ok">.</span>
+          <span className="pulse-soft ml-2 inline-block h-1.5 w-1.5 rounded-full bg-ok align-middle" />
+        </span>
+      </div>
+    );
   }
   if (!user) {
     return <Login onAuthed={onAuthed} />;
@@ -242,7 +249,12 @@ export default function App() {
         onOpenDM={openDM}
         onLogout={logout}
       />
-      <main className="flex min-w-0 flex-1 flex-col bg-[#313338]">
+      <main className="flex min-w-0 flex-1 flex-col bg-ink">
+        {!connected && active && (
+          <div className="fade-in border-b border-warn/20 bg-warn/10 px-4 py-1.5 text-center font-ui text-xs text-warn">
+            Connection lost — reconnecting…
+          </div>
+        )}
         {active ? (
           <Chat
             me={user}
@@ -256,8 +268,9 @@ export default function App() {
             onOpenLightbox={setLightbox}
           />
         ) : (
-          <div className="flex flex-1 items-center justify-center text-zinc-500">
-            Pick a channel to start chatting
+          <div className="fade-in flex flex-1 flex-col items-center justify-center gap-2 text-center">
+            <span className="font-ui text-3xl text-line">◌</span>
+            <p className="text-sm text-mute">Pick a channel to start chatting</p>
           </div>
         )}
       </main>

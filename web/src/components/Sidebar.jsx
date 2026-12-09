@@ -1,3 +1,5 @@
+const SECTION = "mb-1.5 px-2.5 font-ui text-[11px] font-semibold uppercase tracking-[0.14em] text-mute";
+
 export default function Sidebar({
   me,
   channels,
@@ -18,61 +20,65 @@ export default function Sidebar({
     <button
       key={ch.id}
       onClick={() => onSelect(ch)}
+      aria-current={active?.id === ch.id ? "true" : undefined}
       className={
-        "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left " +
+        "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-150 " +
         (active?.id === ch.id
-          ? "bg-[#404249] text-white"
-          : "text-zinc-400 hover:bg-[#35373c] hover:text-zinc-200")
+          ? "bg-[rgba(232,232,230,0.12)] text-bright"
+          : "text-mute hover:bg-white/[0.06] hover:text-dim")
       }
     >
       {ch.kind === "dm" ? (
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#5865f2] text-xs font-bold text-white">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
           {(ch.peer?.username || "?")[0].toUpperCase()}
         </span>
       ) : (
-        <span className="text-lg text-zinc-500">#</span>
+        <span className="font-ui text-base text-faint">#</span>
       )}
       <span className="truncate">{ch.kind === "dm" ? ch.peer?.username || "dm" : ch.name}</span>
     </button>
   );
 
   return (
-    <nav className="flex w-60 shrink-0 flex-col bg-[#2b2d31]">
-      <div className="flex items-center justify-between px-4 py-3 shadow">
-        <span className="font-bold text-white">cove</span>
+    <nav className="flex w-60 shrink-0 flex-col border-r border-white/[0.06] bg-deep">
+      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3.5">
+        <span className="font-ui text-base font-bold tracking-tight text-bright">
+          cove<span className="text-ok">.</span>
+        </span>
         <span
           title={connected ? "connected" : "disconnected — reconnecting…"}
-          className={"h-2.5 w-2.5 rounded-full " + (connected ? "bg-green-500" : "bg-red-500")}
+          className={"h-2 w-2 rounded-full " + (connected ? "pulse-soft bg-ok" : "bg-bad")}
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-4">
-        <div className="mb-1 flex items-center justify-between px-2">
-          <span className="text-xs font-bold tracking-wide text-zinc-400">CHANNELS</span>
+      <div className="flex-1 overflow-y-auto px-2.5 py-4">
+        <div className="mb-1.5 flex items-center justify-between pr-1">
+          <span className={SECTION + " mb-0"}>Channels</span>
           <button
             onClick={onCreateChannel}
             title="Create channel"
-            className="text-lg leading-none text-zinc-400 hover:text-white"
+            aria-label="Create channel"
+            className="flex h-5 w-5 items-center justify-center rounded text-base leading-none text-mute transition hover:bg-white/[0.08] hover:text-bright"
           >
             +
           </button>
         </div>
         <div className="flex flex-col gap-0.5">{textChannels.map(row)}</div>
 
-        <div className="mb-1 mt-6 px-2 text-xs font-bold tracking-wide text-zinc-400">DIRECT MESSAGES</div>
+        <div className={SECTION + " mt-6"}>Direct messages</div>
         <div className="flex flex-col gap-0.5">{dms.map(row)}</div>
 
         {others.length > 0 && (
           <>
-            <div className="mb-1 mt-6 px-2 text-xs font-bold tracking-wide text-zinc-400">START A DM</div>
+            <div className={SECTION + " mt-6"}>Start a DM</div>
             <div className="flex flex-col gap-0.5">
               {others.map((u) => (
                 <button
                   key={u.id}
                   onClick={() => onOpenDM(u)}
-                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-zinc-400 hover:bg-[#35373c] hover:text-zinc-200"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-mute transition-colors duration-150 hover:bg-white/[0.06] hover:text-dim"
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-600 text-xs font-bold text-white">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
                     {u.username[0].toUpperCase()}
                   </span>
                   <span className="truncate">{u.username}</span>
@@ -83,14 +89,19 @@ export default function Sidebar({
         )}
       </div>
 
-      <div className="flex items-center justify-between bg-[#232428] px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] bg-pop px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#5865f2] text-sm font-bold text-white">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-line font-ui text-sm font-bold text-dim">
             {me.username[0].toUpperCase()}
           </span>
-          <span className="truncate text-sm font-medium text-white">{me.username}</span>
+          <span className="truncate text-sm font-medium text-txt">{me.username}</span>
         </div>
-        <button onClick={onLogout} title="Log out" className="text-zinc-400 hover:text-white">
+        <button
+          onClick={onLogout}
+          title="Log out"
+          aria-label="Log out"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bright"
+        >
           ⏻
         </button>
       </div>

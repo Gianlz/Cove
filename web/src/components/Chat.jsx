@@ -6,6 +6,20 @@ const MAX_BODY = 2000;
 const MAX_IMAGE = 25 * 1024 * 1024;
 const MAX_FILE = 2 * 1024 * 1024 * 1024;
 
+function dayKey(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
+
+function dayLabel(ms) {
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (dayKey(ms) === dayKey(today.getTime())) return "Today";
+  if (dayKey(ms) === dayKey(yesterday.getTime())) return "Yesterday";
+  return new Date(ms).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+}
+
 export default function Chat({
   me,
   channel,
@@ -21,11 +35,20 @@ export default function Chat({
   const [pending, setPending] = useState(null); // {file}
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef(null);
+  const taRef = useRef(null);
   const bottomRef = useRef(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, channel.id]);
+
+  // grow the composer with the text, capped at the CSS max-h
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }, [text]);
 
   function pickFile() {
     const file = fileInput.current.files[0];
@@ -73,13 +96,13 @@ export default function Chat({
 
   return (
     <>
-      <header className="flex items-center gap-3 border-b border-black/20 px-4 py-3 shadow-sm">
-        <h2 className="font-semibold text-white">
-          {channel.kind === "dm" ? "" : "#"}
+      <header className="flex items-center gap-3 border-b border-white/[0.06] bg-ink/85 px-5 py-3 backdrop-blur">
+        <h2 className="truncate font-semibold text-bright">
+          {channel.kind !== "dm" && <span className="mr-1 font-ui text-mute">#</span>}
           {title}
         </h2>
         {callMembers > 0 && (
-          <span className="rounded-full bg-[#5865f2]/20 px-2 py-0.5 text-xs text-[#c9cdfb]">
+          <span className="shrink-0 rounded-full border border-ok/25 bg-ok/10 px-2 py-0.5 font-ui text-xs text-ok">
             📞 {callMembers} in call
           </span>
         )}
@@ -88,7 +111,7 @@ export default function Chat({
           <button
             onClick={onJoinCall}
             disabled={!connected}
-            className="rounded bg-[#3ba55d] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#2d7d46] disabled:opacity-50"
+            className="shrink-0 rounded-full border border-ok/30 px-3.5 py-1.5 font-ui text-sm text-ok transition hover:bg-ok/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
             title={connected ? "Start a voice/video call in this channel" : "connect first"}
           >
             📞 Call
@@ -96,70 +119,92 @@ export default function Chat({
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4">
-        {messages.length === 0 && (
-          <div className="mt-8 text-center text-sm text-zinc-500">
-            No messages yet — say hi 👋
+      <div className="flex-1 overflow-y-auto px-5 py-4">
+        {messages.length === 0 ? (
+          <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-3 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-card font-ui text-2xl text-dim">
+              {channel.kind === "dm" ? "✦" : "#"}
+            </div>
+            <p className="text-sm text-mute">
+              {channel.kind === "dm"
+                ? `This is the beginning of your direct message with ${title}.`
+                : `This is the start of #${title}.`}
+            </p>
+            <p className="text-sm text-faint">Say hi 👋</p>
           </div>
+        ) : (
+          messages.map((m, i) => {
+            const prev = messages[i - 1];
+            const grouped =
+              prev &&
+              prev.user_id === m.user_id &&
+              m.created_at - prev.created_at < 5 * 60 * 1000 &&
+              !prev.upload &&
+              !m.upload;
+            const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
+            return (
+              <div key={m.id}>
+                {newDay && (
+                  <div className="my-5 flex items-center gap-3" role="separator">
+                    <div className="h-px flex-1 bg-white/[0.08]" />
+                    <span className="font-ui text-[11px] font-semibold uppercase tracking-[0.12em] text-mute">
+                      {dayLabel(m.created_at)}
+                    </span>
+                    <div className="h-px flex-1 bg-white/[0.08]" />
+                  </div>
+                )}
+                <Message msg={m} me={me} grouped={grouped} onOpenLightbox={onOpenLightbox} />
+              </div>
+            );
+          })
         )}
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
-          const grouped =
-            prev &&
-            prev.user_id === m.user_id &&
-            m.created_at - prev.created_at < 5 * 60 * 1000 &&
-            !prev.upload &&
-            !m.upload;
-          return (
-            <Message
-              key={m.id}
-              msg={m}
-              me={me}
-              grouped={grouped}
-              onOpenLightbox={onOpenLightbox}
-            />
-          );
-        })}
         <div ref={bottomRef} />
       </div>
 
-      <div className="px-4 pb-5">
+      <div className="px-5 pb-5">
         {pending && (
-          <div className="mb-2 flex items-center gap-2 rounded bg-[#2b2d31] px-3 py-2 text-sm text-zinc-300">
-            <span>📎 {pending.file.name}</span>
-            <span className="text-xs text-zinc-500">
-              ({(pending.file.size / 1024 / 1024).toFixed(1)} MB)
+          <div className="msg-in mb-2 flex items-center gap-2 rounded-lg border border-line bg-pop px-3 py-2 text-sm text-dim">
+            <span>
+              📎 <span className="text-txt">{pending.file.name}</span>
             </span>
+            <span className="font-ui text-xs text-mute">({(pending.file.size / 1024 / 1024).toFixed(1)} MB)</span>
             <div className="flex-1" />
-            <button onClick={() => setPending(null)} className="text-zinc-400 hover:text-white">
+            <button
+              onClick={() => setPending(null)}
+              aria-label="Remove attachment"
+              className="text-mute transition hover:text-bright"
+            >
               ✕
             </button>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-lg bg-[#383a40] px-4 py-2.5">
+        <div className="flex items-end gap-2 rounded-xl border border-line bg-card px-3 py-2 transition-colors duration-200 focus-within:border-[rgba(232,232,230,0.3)]">
           <button
             onClick={() => fileInput.current.click()}
             title="Attach image or file"
-            className="pb-0.5 text-xl text-zinc-400 hover:text-zinc-200"
+            aria-label="Attach image or file"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-mute transition hover:bg-white/[0.06] hover:text-bright"
           >
             ＋
           </button>
           <input ref={fileInput} type="file" className="hidden" onChange={pickFile} />
           <textarea
+            ref={taRef}
             rows={1}
             value={text}
             maxLength={MAX_BODY}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={`Message ${channel.kind === "dm" ? title : "#" + title}`}
-            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent text-zinc-100 placeholder-zinc-500 outline-none"
+            aria-label="Message input"
+            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] text-txt outline-none placeholder:text-mute"
           />
           <button
             onClick={send}
             disabled={uploading || (!text.trim() && !pending)}
-            className="rounded bg-[#5865f2] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#4752c4] disabled:opacity-40"
+            className="h-9 shrink-0 rounded-lg bg-txt px-4 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {uploading ? "uploading…" : "Send"}
+            {uploading ? "Uploading…" : "Send"}
           </button>
         </div>
       </div>

@@ -27,24 +27,42 @@ export default function Login({ onAuthed }) {
   }
 
   const input =
-    "w-full rounded bg-[#1e1f22] px-3 py-2 text-zinc-100 outline-none placeholder-zinc-500 focus:ring-2 focus:ring-[#5865f2]";
+    "w-full rounded-lg border border-line bg-pop px-3 py-2.5 text-[15px] text-txt outline-none transition-colors duration-200 placeholder:text-mute focus:border-[rgba(232,232,230,0.35)]";
+  const label = "mb-1.5 font-ui text-[11px] font-semibold uppercase tracking-[0.14em] text-mute";
 
   return (
-    <div className="flex h-full items-center justify-center bg-[#1e1f22]">
-      <form onSubmit={submit} className="w-96 rounded-lg bg-[#2b2d31] p-8 shadow-xl">
-        <h1 className="mb-1 text-2xl font-bold text-white">
-          {mode === "login" ? "Welcome back" : "Join cove"}
+    <div
+      className="flex h-full items-center justify-center p-6"
+      style={{
+        background: "radial-gradient(60% 50% at 50% 10%, rgba(232,232,230,0.05), transparent), #17181a",
+      }}
+    >
+      <form
+        onSubmit={submit}
+        className="fade-in w-full max-w-sm rounded-xl border border-white/[0.08] bg-card p-8 shadow-[0_18px_40px_rgba(0,0,0,0.4)]"
+      >
+        <h1 className="text-center font-ui text-2xl font-bold tracking-tight text-bright">
+          cove<span className="text-ok">.</span>
         </h1>
-        <p className="mb-6 text-sm text-zinc-400">
-          {mode === "login" ? "Sign in to your server." : "You need an invite code from a member."}
+        <p className="mb-7 mt-1.5 text-center text-sm text-mute">
+          {mode === "login" ? "Welcome back — sign in to keep talking." : "Join with an invite code from a member."}
         </p>
-        <div className="mb-4 flex flex-col gap-1">
-          <label className="text-xs font-bold tracking-wide text-zinc-300">USERNAME</label>
-          <input className={input} value={username} onChange={(e) => setUsername(e.target.value)} autoFocus required />
-        </div>
-        <div className="mb-4 flex flex-col gap-1">
-          <label className="text-xs font-bold tracking-wide text-zinc-300">PASSWORD</label>
+
+        <div className="mb-4">
+          <label className={label} htmlFor="login-user">Username</label>
           <input
+            id="login-user"
+            className={input}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoFocus
+            required
+          />
+        </div>
+        <div className="mb-4">
+          <label className={label} htmlFor="login-pass">Password</label>
+          <input
+            id="login-pass"
             className={input}
             type="password"
             value={password}
@@ -53,16 +71,28 @@ export default function Login({ onAuthed }) {
           />
         </div>
         {mode === "register" && (
-          <div className="mb-4 flex flex-col gap-1">
-            <label className="text-xs font-bold tracking-wide text-zinc-300">INVITE CODE</label>
-            <input className={input} value={invite} onChange={(e) => setInvite(e.target.value)} required />
+          <div className="mb-4">
+            <label className={label} htmlFor="login-invite">Invite code</label>
+            <input
+              id="login-invite"
+              className={input}
+              value={invite}
+              onChange={(e) => setInvite(e.target.value)}
+              required
+            />
           </div>
         )}
-        {error && <div className="mb-4 rounded bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</div>}
+
+        {error && (
+          <div className="mb-4 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-sm text-bad" role="alert">
+            {error}
+          </div>
+        )}
+
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded bg-[#5865f2] py-2.5 font-medium text-white transition hover:bg-[#4752c4] disabled:opacity-50"
+          className="w-full rounded-lg bg-txt py-2.5 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "…" : mode === "login" ? "Sign In" : "Create Account"}
         </button>
@@ -72,7 +102,7 @@ export default function Login({ onAuthed }) {
             setMode(mode === "login" ? "register" : "login");
             setError("");
           }}
-          className="mt-4 w-full text-center text-sm text-[#00a8fc] hover:underline"
+          className="mt-4 w-full text-center font-ui text-xs text-mute transition-colors hover:text-dim"
         >
           {mode === "login" ? "Need an account? Register" : "Already have an account? Sign in"}
         </button>

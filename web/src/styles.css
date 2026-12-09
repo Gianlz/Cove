@@ -1,22 +1,122 @@
 @import "tailwindcss";
 
+/* ── Medusa Obsidian Marble tokens ─────────────────────────────
+   Surface ladder: deep (sidebar) → ink (chat) → card (elevated).
+   Mono for UI chrome, system sans for reading long messages. */
+@theme {
+  --color-ink: #17181a; /* app / chat background */
+  --color-pop: #1b1c1f; /* popovers, chips */
+  --color-card: #1e2023; /* elevated cards, composer, call panel */
+  --color-deep: #141517; /* sidebar, video letterbox, wells */
+  --color-line: #2a2c30; /* borders */
+  --color-txt: #e8e8e6; /* body text */
+  --color-bright: #f4f4f2; /* headings, emphasis */
+  --color-dim: #c8cacf; /* secondary text */
+  --color-mute: #7c7f86; /* muted text, placeholders */
+  --color-faint: #6e7177; /* faint decoration only (below AA for body text) */
+  --color-ok: #73a88b; /* success / connected */
+  --color-warn: #d49b4b; /* pending / warning */
+  --color-bad: #d96b6b; /* error / leave / muted mic */
+
+  --font-ui: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
-  font-family: "gg sans", "Noto Sans", Ubuntu, Cantarell, sans-serif;
 }
 
-/* thin dark scrollbars, Discord-style */
+body {
+  background: var(--color-ink);
+  color: var(--color-txt);
+  font-family: var(--font-body);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(232, 232, 230, 0.25);
+}
+
+/* hairline scrollbars, Medusa-style */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #1a1b1e transparent;
+  scrollbar-color: rgba(232, 232, 230, 0.18) transparent;
 }
 *::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: #1a1b1e;
+  background: rgba(232, 232, 230, 0.18);
   border-radius: 4px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 232, 230, 0.3);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:focus-visible {
+  outline: 1.5px solid rgba(232, 232, 230, 0.45);
+  outline-offset: 2px;
+}
+
+/* ── motion: theme timings — 280ms snappy fades, small lifts ── */
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes pulse-soft {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.msg-in {
+  animation: msg-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.fade-in {
+  animation: fade-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.pop-in {
+  animation: pop-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.pulse-soft {
+  animation: pulse-soft 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-in,
+  .fade-in,
+  .pop-in,
+  .pulse-soft {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }

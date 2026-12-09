@@ -10,16 +10,16 @@ function fmtSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// Medusa status semantics: warn = waiting, ok = done, bad = failed, mute = expired
 const STATUS_STYLE = {
-  pending: "bg-yellow-500/15 text-yellow-400",
-  received: "bg-green-500/15 text-green-400",
-  expired: "bg-zinc-500/15 text-zinc-400",
-  failed: "bg-red-500/15 text-red-400",
+  pending: "border-warn/25 bg-warn/10 text-warn",
+  received: "border-ok/25 bg-ok/10 text-ok",
+  expired: "border-line bg-pop text-mute",
+  failed: "border-bad/25 bg-bad/10 text-bad",
 };
 
 export default function Message({ msg, me, grouped, onOpenLightbox }) {
   const [copied, setCopied] = useState(false);
-  const mine = msg.user_id === me.id;
 
   function copyCode() {
     navigator.clipboard.writeText(`croc ${msg.transfer.code}`);
@@ -28,10 +28,15 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
   }
 
   return (
-    <div className={"flex gap-3 " + (grouped ? "mt-0.5" : "mt-4")}>
-      <div className="w-10 shrink-0">
-        {!grouped && (
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#5865f2] font-bold text-white">
+    <div className={"msg-in group relative flex gap-3 " + (grouped ? "mt-0.5" : "mt-4")}>
+      <div className="relative w-10 shrink-0">
+        {grouped ? (
+          // timestamp fades into the avatar gutter on hover
+          <span className="absolute right-0 top-1 w-10 text-right font-ui text-[10px] text-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+            {fmtTime(msg.created_at)}
+          </span>
+        ) : (
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-line font-ui text-sm font-bold text-dim">
             {msg.username[0].toUpperCase()}
           </div>
         )}
@@ -39,73 +44,81 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
       <div className="min-w-0 flex-1">
         {!grouped && (
           <div className="mb-0.5 flex items-baseline gap-2">
-            <span className={"font-medium " + (mine ? "text-[#c9cdfb]" : "text-white")}>
-              {msg.username}
-            </span>
-            <span className="text-xs text-zinc-500">{fmtTime(msg.created_at)}</span>
+            <span className="font-semibold text-bright">{msg.username}</span>
+            <span className="font-ui text-xs text-mute">{fmtTime(msg.created_at)}</span>
           </div>
         )}
 
         {msg.kind === "text" && (
-          <div className="whitespace-pre-wrap break-words text-[#dbdee1]">{msg.body}</div>
+          <div className="whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
         )}
 
         {msg.kind === "image" && msg.upload && (
           <div>
-            {msg.body && <div className="mb-1 whitespace-pre-wrap break-words text-[#dbdee1]">{msg.body}</div>}
+            {msg.body && <div className="mb-1.5 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
             <img
               src={msg.upload.url}
               alt={msg.upload.name}
               onClick={() => onOpenLightbox(msg.upload.url)}
-              className="max-h-80 max-w-full cursor-zoom-in rounded-lg"
+              className="max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/5 transition hover:ring-white/15"
             />
           </div>
         )}
 
         {msg.kind === "file" && msg.upload && (
-          <div className="max-w-md rounded-lg bg-[#2b2d31] p-3">
-            <div className="flex items-center gap-2">
-              <span className="text-2xl">📄</span>
+          <div className="max-w-md rounded-xl border border-line bg-card p-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pop text-xl">📄</span>
               <div className="min-w-0">
-                <div className="truncate font-medium text-white">{msg.upload.name}</div>
-                <div className="text-xs text-zinc-500">{fmtSize(msg.upload.size)}</div>
+                <div className="truncate font-medium text-bright">{msg.upload.name}</div>
+                <div className="font-ui text-xs text-mute">{fmtSize(msg.upload.size)}</div>
               </div>
               <div className="flex-1" />
               <a
                 href={msg.upload.url}
                 download={msg.upload.name}
-                className="rounded bg-[#5865f2] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#4752c4]"
+                className="shrink-0 rounded-lg bg-txt px-2.5 py-1.5 font-ui text-xs font-semibold text-deep transition hover:bg-bright"
               >
                 Download
               </a>
             </div>
             {msg.transfer && (
-              <div className="mt-2 border-t border-white/5 pt-2 text-xs">
+              <div className="mt-2.5 border-t border-white/[0.06] pt-2.5 text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="text-zinc-400">
+                  <span className="text-mute">
                     Fast transfer:{" "}
-                    <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-zinc-200">
+                    <code className="rounded-md border border-line bg-deep px-1.5 py-0.5 font-ui text-dim">
                       croc {msg.transfer.code}
                     </code>
                   </span>
                   <button
                     onClick={copyCode}
-                    className="text-zinc-400 hover:text-white"
+                    className="text-mute transition hover:text-bright"
                     title="Copy receive command"
+                    aria-label="Copy receive command"
                   >
                     {copied ? "✓" : "⧉"}
                   </button>
                   <span
                     className={
-                      "ml-auto rounded-full px-2 py-0.5 " + (STATUS_STYLE[msg.transfer.status] || STATUS_STYLE.pending)
+                      "ml-auto rounded-full border px-2 py-0.5 font-ui " +
+                      (STATUS_STYLE[msg.transfer.status] || STATUS_STYLE.pending)
                     }
                   >
                     {msg.transfer.status}
                   </span>
                 </div>
-                <div className="mt-1 text-zinc-500">
-                  Friends run <code className="font-mono">croc {msg.transfer.code}</code> in a terminal
-                  (requires <a href="https://getcroc.com" target="_blank" rel="noreferrer" className="text-[#00a8fc] hover:underline">croc</a>)
+                <div className="mt-1.5 text-mute">
+                  Friends run <code className="font-ui">croc {msg.transfer.code}</code> in a terminal (requires{" "}
+                  <a
+                    href="https://getcroc.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-dim underline decoration-line underline-offset-2 transition hover:text-bright"
+                  >
+                    croc
+                  </a>
+                  )
                   {msg.transfer.status === "received" && " — transfer complete ✓"}
                   {msg.transfer.status === "pending" && " — waiting for someone to pick it up (expires in 6h)"}
                 </div>
