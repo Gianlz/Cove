@@ -1,6 +1,17 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff } from "./icons";
 
+// RMS volume (0..1) of an analyser's current time-domain frame
+function level(a) {
+  a.an.getByteTimeDomainData(a.buf);
+  let sum = 0;
+  for (let i = 0; i < a.buf.length; i++) {
+    const v = (a.buf[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.sqrt(sum / a.buf.length);
+}
+
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
 // lower id is the "polite" peer and yields on offer collisions).
@@ -10,7 +21,7 @@ import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconResto
 // resize it from the edges, click to stack it on top, double-click to
 // maximize. Nothing is tiled automatically once you've placed it.
 export default function CallPanel({ panelRef, me, iceServers, channel, peers, sendSignal, onLeave }) {
-  const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, audioEl, videoEl}
+  const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, analyser, videoEl}
   const micStream = useRef(null);
   const camStream = useRef(null);
   const screenStream = useRef(null);
@@ -29,8 +40,23 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   const zTop = useRef(1);
   const spawnCount = useRef(0);
   const dockRef = useRef(null);
+  // talking detection: one shared AudioContext, one analyser per participant
+  const audioCtx = useRef(null);
+  const localAnalyser = useRef(null);
+  const speakState = useRef({}); // key -> {on, quiet}
+  const [speaking, setSpeaking] = useState({}); // key -> bool
 
   const signal = (to, data) => sendSignal({ type: "call.signal", to, data });
+
+  function makeAnalyser(stream) {
+    if (!audioCtx.current) audioCtx.current = new AudioContext();
+    audioCtx.current.resume().catch(() => {});
+    const src = audioCtx.current.createMediaStreamSource(stream);
+    const an = audioCtx.current.createAnalyser();
+    an.fftSize = 512;
+    src.connect(an);
+    return { src, an, buf: new Uint8Array(an.fftSize) };
+  }
 
   function createPeer(p) {
     const pc = new RTCPeerConnection({ iceServers });
@@ -39,7 +65,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       polite: me.id < p.id,
       makingOffer: false,
       stream: new MediaStream(),
-      audioEl: null,
+      analyser: null,
       videoEl: null,
     };
     pcs.current.set(p.id, entry);
@@ -70,13 +96,10 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
 
     pc.ontrack = (e) => {
       entry.stream.addTrack(e.track);
+      if (e.track.kind === "audio" && !entry.analyser) entry.analyser = makeAnalyser(entry.stream);
       if (e.track.kind === "video") {
         setVideoPeers((v) => (v.includes(p.id) ? v : [...v, p.id]));
         e.track.onended = () => setVideoPeers((v) => v.filter((id) => id !== p.id));
-      }
-      if (entry.audioEl) {
-        entry.audioEl.srcObject = entry.stream;
-        entry.audioEl.play().catch(() => {});
       }
       if (entry.videoEl) entry.videoEl.srcObject = entry.stream;
     };
@@ -95,6 +118,8 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     for (const [id, entry] of pcs.current) {
       if (!peers.some((p) => p.id === id)) {
         entry.pc.close();
+        entry.analyser?.src.disconnect();
+        delete speakState.current[id];
         pcs.current.delete(id);
       }
     }
@@ -150,6 +175,35 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // talking indicator: RMS of each audio stream, with hysteresis so the ring
+  // doesn't flicker between syllables (quiet for >350ms = stopped talking)
+  useEffect(() => {
+    if (!ready) return;
+    const id = setInterval(() => {
+      const next = {};
+      const check = (key, an) => {
+        const now = performance.now();
+        let s = speakState.current[key];
+        if (!s) s = speakState.current[key] = { on: false, quiet: now };
+        if (an && level(an) > 0.02) {
+          s.on = true;
+          s.quiet = now;
+        } else if (s.on && now - s.quiet > 350) {
+          s.on = false;
+        }
+        next[key] = s.on;
+      };
+      check("me", localAnalyser.current);
+      for (const [pid, entry] of pcs.current) check(pid, entry.analyser);
+      setSpeaking((prev) => {
+        const keys = Object.keys(next);
+        if (keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === next[k])) return prev;
+        return next;
+      });
+    }, 120);
+    return () => clearInterval(id);
+  }, [ready]);
+
   // acquire the mic on mount; release everything on unmount
   useEffect(() => {
     let cancelled = false;
@@ -161,6 +215,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
           return;
         }
         micStream.current = stream;
+        localAnalyser.current = makeAnalyser(stream);
         setReady(true);
       })
       .catch((e) => setErr("Microphone unavailable: " + e.message));
@@ -171,6 +226,8 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       micStream.current?.getTracks().forEach((t) => t.stop());
       camStream.current?.getTracks().forEach((t) => t.stop());
       screenStream.current?.getTracks().forEach((t) => t.stop());
+      localAnalyser.current?.src.disconnect();
+      audioCtx.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -394,11 +451,17 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     const screen = isMe ? sharing : screenPeers.includes(p.id);
     const hasVideo = isMe ? (camOn || sharing) && !!localVideo : videoPeers.includes(p.id);
     const name = isMe ? me.username : p.username;
+    const talking = !!speaking[key];
     return (
       <div
         key={key}
         onPointerDownCapture={() => bringToFront(key)}
-        className="pop-in pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
+        className={
+          "pop-in pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl bg-card ring-1 transition-shadow duration-200 " +
+          (talking
+            ? "ring-2 ring-ok shadow-[0_0_0_3px_rgba(115,168,139,0.3),0_18px_40px_rgba(0,0,0,0.5)]"
+            : "ring-white/10 shadow-[0_18px_40px_rgba(0,0,0,0.5)]")
+        }
         style={{ left: g.x, top: g.y, width: g.w, height: g.h, zIndex: g.z }}
       >
         <div
@@ -407,7 +470,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
           title="Drag to move · double-click to maximize"
           className="flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-2 active:cursor-grabbing"
         >
-          <span className={"h-2 w-2 shrink-0 rounded-full " + (isMe && !ready ? "bg-warn" : "bg-ok")} />
+          <span className={"h-2 w-2 shrink-0 rounded-full " + (isMe && !ready ? "bg-warn" : "bg-ok") + (talking ? " pulse-soft" : "")} />
           <span className="truncate font-ui text-xs font-semibold text-bright">{name}</span>
           {isMe && !micOn && <IconMicOff className="h-3 w-3 shrink-0 text-bad" />}
           {screen && <IconMonitor className="h-3 w-3 shrink-0 text-ok" />}
