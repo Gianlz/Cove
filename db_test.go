@@ -1,148 +1,219 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
-func TestDBRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	db, err := openDB(filepath.Join(dir, "t.db"))
+func testDB(t *testing.T) *DB {
+	t.Helper()
+	db, err := openDB(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
+	return db
+}
 
-	// users + sessions
-	alice, err := db.createUser("alice", hashPassword("pw12345678"))
-	if err != nil {
-		t.Fatal(err)
+func TestNewIDSortsChronologically(t *testing.T) {
+	ids := make([]string, 200)
+	for i := range ids {
+		ids[i] = newID()
 	}
-	bob, err := db.createUser("bob", hashPassword("pw12345678"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.createSession("tok1", alice.ID, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	su, err := db.sessionUser("tok1")
-	if err != nil || su == nil || su.ID != alice.ID {
-		t.Fatalf("sessionUser: %v %v", su, err)
-	}
-	if _, err := db.createUser("alice", "x"); err == nil {
-		t.Fatal("duplicate username should fail")
-	}
-
-	// channels
-	db.seedChannel("general")
-	g, err := db.channelByName("general")
-	if err != nil || g == nil || g.Kind != "text" {
-		t.Fatalf("channelByName: %v %v", g, err)
-	}
-	if err := db.seedChannel("general"); err != nil {
-		t.Fatalf("seedChannel must be idempotent: %v", err)
-	}
-
-	// DMs: getOrCreateDM twice returns the same channel
-	ch1, err := db.getOrCreateDM(alice.ID, bob.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ch2, err := db.getOrCreateDM(bob.ID, alice.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ch1.ID != ch2.ID {
-		t.Fatal("getOrCreateDM created duplicate DM channels")
-	}
-	in, err := db.isChannelMember(ch1.ID, bob.ID)
-	if err != nil || !in {
-		t.Fatalf("isChannelMember: %v %v", in, err)
-	}
-
-	// messages with upload + transfer
-	up := UploadInfo{ID: "up1", Name: "photo.png", Size: 42, MIME: "image/png", URL: "/uploads/up1.png"}
-	if err := db.insertUpload(up, alice.ID, "up1.png"); err != nil {
-		t.Fatal(err)
-	}
-	got, stored, err := db.uploadByID("up1")
-	if err != nil || got == nil || stored != "up1.png" || got.URL != "/uploads/up1.png" {
-		t.Fatalf("uploadByID: %v %v %v", got, stored, err)
-	}
-	owner, err := db.uploadOwner("up1")
-	if err != nil || owner != alice.ID {
-		t.Fatalf("uploadOwner: %v %v", owner, err)
-	}
-
-	m1, err := db.insertMessage(ch1.ID, alice.ID, "text", "hello", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m2, err := db.insertMessage(ch1.ID, bob.ID, "image", "look", "up1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.insertTransfer("up1", "code12345"); err != nil {
-		t.Fatal(err)
-	}
-	msgs, err := db.listMessages(ch1.ID, 0, 50)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(msgs) != 2 {
-		t.Fatalf("want 2 messages, got %d", len(msgs))
-	}
-	if msgs[0].ID != m1.ID || msgs[1].ID != m2.ID {
-		t.Fatal("messages not in chronological order")
-	}
-	if msgs[0].Username != "alice" || msgs[1].Username != "bob" {
-		t.Fatalf("usernames wrong: %v %v", msgs[0].Username, msgs[1].Username)
-	}
-	if msgs[1].Upload == nil || msgs[1].Upload.Name != "photo.png" {
-		t.Fatal("upload missing on image message")
-	}
-	if msgs[1].Transfer == nil || msgs[1].Transfer.Code != "code12345" || msgs[1].Transfer.Status != "pending" {
-		t.Fatalf("transfer missing/wrong: %+v", msgs[1].Transfer)
-	}
-	if msgs[0].Upload != nil || msgs[0].Transfer != nil {
-		t.Fatal("text message should have no upload/transfer")
-	}
-
-	// pagination: before=last id returns only earlier messages
-	page, err := db.listMessages(ch1.ID, m2.ID, 50)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(page) != 1 || page[0].ID != m1.ID {
-		t.Fatalf("before pagination wrong: %d messages", len(page))
-	}
-
-	// transfer status + expiry
-	if err := db.setTransferStatus("up1", "received"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.insertTransfer("up2", "code99999"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.expirePendingTransfers(); err != nil {
-		t.Fatal(err)
-	}
-	// up2 was pending -> expired; up1 received -> untouched
-	if err := db.setTransferStatus("nope", "x"); err != nil {
-		t.Fatal(err) // no-op on missing row is fine
+	for i := 1; i < len(ids); i++ {
+		if ids[i] <= ids[i-1] {
+			t.Fatalf("id %d (%s) does not sort after %d (%s)", i, ids[i], i-1, ids[i-1])
+		}
 	}
 }
 
-func TestPasswordHash(t *testing.T) {
-	h := hashPassword("correct horse")
-	if !checkPassword(h, "correct horse") {
-		t.Fatal("valid password rejected")
+func TestInsertMessageDedupe(t *testing.T) {
+	db := testDB(t)
+	m := Message{ID: newID(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
+		Kind: "text", Body: "hi", CreatedAt: 1}
+
+	inserted, err := db.insertMessage(m)
+	if err != nil || !inserted {
+		t.Fatalf("first insert: %v %v", inserted, err)
 	}
-	if checkPassword(h, "wrong horse") {
-		t.Fatal("invalid password accepted")
+	inserted, err = db.insertMessage(m)
+	if err != nil || inserted {
+		t.Fatalf("duplicate insert should be ignored: %v %v", inserted, err)
 	}
-	if checkPassword("garbage", "correct horse") {
-		t.Fatal("garbage hash accepted")
+
+	got, err := db.messageByID(m.ID)
+	if err != nil || got == nil {
+		t.Fatalf("messageByID: %v %v", got, err)
 	}
+	if got.Body != "hi" || got.SenderName != "alice" {
+		t.Fatalf("round trip: %+v", got)
+	}
+}
+
+func TestInsertMessageBlobRoundTrip(t *testing.T) {
+	db := testDB(t)
+	m := Message{ID: newID(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
+		Kind: "image", CreatedAt: 1,
+		Blob: &BlobInfo{ID: "abc123", Name: "photo.png", Size: 4242, MIME: "image/png", Origin: "10.0.0.1:8080"}}
+
+	if _, err := db.insertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.messageByID(m.ID)
+	if got.Blob == nil {
+		t.Fatal("blob missing")
+	}
+	if *got.Blob != *m.Blob {
+		t.Fatalf("blob round trip: %+v vs %+v", got.Blob, m.Blob)
+	}
+}
+
+func TestMessagesAfterAndListMessages(t *testing.T) {
+	db := testDB(t)
+	var ids []string
+	for i := 0; i < 5; i++ {
+		id := newID()
+		ids = append(ids, id)
+		db.insertMessage(Message{ID: id, ChannelID: "c1", SenderID: "u1", SenderName: "a",
+			Kind: "text", Body: string(rune('0' + i)), CreatedAt: int64(i)})
+	}
+	otherID := newID()
+	db.insertMessage(Message{ID: otherID, ChannelID: "c2", SenderID: "u1", SenderName: "a",
+		Kind: "text", Body: "other channel", CreatedAt: 9})
+
+	// backfill is global (all channels), id-ordered: the receiver filters.
+	after, err := db.messagesAfter(ids[1], 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 4 {
+		t.Fatalf("messagesAfter: got %d want 4", len(after))
+	}
+	want := []string{ids[2], ids[3], ids[4], otherID}
+	for i, m := range after {
+		if m.ID != want[i] {
+			t.Fatalf("messagesAfter order: %d is %s, want %s", i, m.ID, want[i])
+		}
+	}
+
+	// limit
+	lim, _ := db.messagesAfter("", 2)
+	if len(lim) != 2 {
+		t.Fatalf("messagesAfter limit: got %d", len(lim))
+	}
+
+	// listMessages: chronological, channel-scoped
+	msgs, err := db.listMessages("c1", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 5 {
+		t.Fatalf("listMessages: got %d want 5", len(msgs))
+	}
+	for i := 1; i < len(msgs); i++ {
+		if msgs[i].ID <= msgs[i-1].ID {
+			t.Fatal("listMessages not chronological")
+		}
+	}
+
+	// pagination with before
+	page, err := db.listMessages("c1", ids[3], 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 3 || page[0].ID != ids[0] || page[2].ID != ids[2] {
+		t.Fatalf("before pagination: %+v", page)
+	}
+}
+
+func TestDMChannelIDDeterministic(t *testing.T) {
+	a, b := "uuid-a", "uuid-b"
+	if dmChannelID(a, b) != dmChannelID(b, a) {
+		t.Fatal("DM id must not depend on argument order")
+	}
+	lo, hi, ok := dmPair(dmChannelID(a, b))
+	if !ok {
+		t.Fatal("dmPair failed")
+	}
+	if lo != "uuid-a" || hi != "uuid-b" {
+		t.Fatalf("pair: %s %s", lo, hi)
+	}
+	if _, _, ok := dmPair("01900000-0000-7000-8000-000000000001"); ok {
+		t.Fatal("text channel id must not parse as DM")
+	}
+
+	db := testDB(t)
+	ch1, err := db.getOrCreateDM("u1", "alice", "u2", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch2, _ := db.getOrCreateDM("u2", "bob", "u1", "alice")
+	if ch1.ID != ch2.ID {
+		t.Fatalf("getOrCreateDM not deterministic: %s vs %s", ch1.ID, ch2.ID)
+	}
+	if ch1.Kind != "dm" {
+		t.Fatalf("kind: %s", ch1.Kind)
+	}
+}
+
+func TestCursorsAndFriends(t *testing.T) {
+	db := testDB(t)
+	if db.getCursor("p1") != "" {
+		t.Fatal("fresh cursor should be empty")
+	}
+	db.setCursor("p1", "id-5")
+	db.setCursor("p1", "id-9") // overwrite, not append
+	if db.getCursor("p1") != "id-9" {
+		t.Fatalf("cursor: %s", db.getCursor("p1"))
+	}
+
+	db.addFriend(Friend{ID: "f1", Name: "alice", Addr: "10.0.0.1:8080"})
+	db.addFriend(Friend{ID: "f1", Name: "alice2", Addr: "10.0.0.2:8080"}) // upsert
+	f, err := db.friendByID("f1")
+	if err != nil || f == nil {
+		t.Fatalf("friendByID: %v %v", f, err)
+	}
+	if f.Name != "alice2" || f.Addr != "10.0.0.2:8080" || f.Online {
+		t.Fatalf("friend: %+v", f)
+	}
+	db.setFriendOnline("f1", true)
+	f, _ = db.friendByID("f1")
+	if !f.Online {
+		t.Fatal("online flag not set")
+	}
+	db.removeFriend("f1")
+	f, _ = db.friendByID("f1")
+	if f != nil {
+		t.Fatal("friend not removed")
+	}
+}
+
+func TestMetaGetOrSet(t *testing.T) {
+	db := testDB(t)
+	v, err := db.metaGetOrSet("k", "first")
+	if err != nil || v != "first" {
+		t.Fatalf("first: %q %v", v, err)
+	}
+	v, err = db.metaGetOrSet("k", "second")
+	if err != nil || v != "first" {
+		t.Fatalf("second should keep first: %q %v", v, err)
+	}
+	if db.metaGet("missing") != "" {
+		t.Fatal("missing key should be empty")
+	}
+}
+
+func TestBlobsDirCreated(t *testing.T) {
+	// sanity: openDB works on a fresh data dir layout
+	dir := t.TempDir()
+	blobs := filepath.Join(dir, "blobs")
+	if err := os.MkdirAll(blobs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDB(filepath.Join(dir, "cove.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 }

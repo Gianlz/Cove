@@ -18,9 +18,35 @@ const (
 
 var safeExtRe = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
 
-// upload stores an uploaded file on disk under a UUID name and records a row.
-// MIME is sniffed from content, never trusted from the client.
-func (a *App) upload(w http.ResponseWriter, r *http.Request) {
+// blobPath maps a blob id (+optional ext) to its file. Ids are random hex, so
+// the name itself is unguessable; /blobs is keyless and relies on tailnet ACLs.
+func (n *Node) blobPath(id, ext string) string {
+	name := id
+	if ext != "" {
+		name += "." + ext
+	}
+	return filepath.Join(n.blobsDir, name)
+}
+
+func safeExt(filename string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	ext = strings.TrimPrefix(ext, ".")
+	if !safeExtRe.MatchString(ext) {
+		return ""
+	}
+	return ext
+}
+
+// blobExists checks the bytes are on disk under the id (ext derived from the
+// original filename, same rule as upload).
+func (n *Node) blobExists(id, filename string) bool {
+	_, err := os.Stat(n.blobPath(id, safeExt(filename)))
+	return err == nil
+}
+
+// upload stores an uploaded file on disk under a random hex name and returns
+// its metadata. MIME is sniffed from content, never trusted from the client.
+func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, defaultMaxFile+(1<<20))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		httpError(w, http.StatusRequestEntityTooLarge, "file too large or bad upload")
@@ -33,14 +59,13 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	// sniff MIME from the first bytes
 	head := make([]byte, 512)
-	n, err := io.ReadFull(file, head)
+	nRead, err := io.ReadFull(file, head)
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		httpError(w, http.StatusBadRequest, "could not read file")
 		return
 	}
-	mime := http.DetectContentType(head[:n])
+	mime := http.DetectContentType(head[:nRead])
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		httpError(w, http.StatusInternalServerError, "server error")
 		return
@@ -52,62 +77,45 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := randomHex(16)
-	ext := strings.ToLower(filepath.Ext(header.Filename))
-	ext = strings.TrimPrefix(ext, ".")
-	if !safeExtRe.MatchString(ext) {
-		ext = ""
-	}
-	stored := id
-	if ext != "" {
-		stored += "." + ext
-	}
-
-	dst, err := os.Create(filepath.Join(a.uploadsDir, stored))
+	ext := safeExt(header.Filename)
+	dst, err := os.Create(n.blobPath(id, ext))
 	if err != nil {
-		log.Printf("upload create: %v", err)
+		log.Printf("blob create: %v", err)
 		httpError(w, http.StatusInternalServerError, "server error")
 		return
 	}
-	// copy with a hard cap; the size check uses the file on disk
 	written, err := io.Copy(dst, io.LimitReader(file, maxSize+1))
 	dst.Close()
 	if err != nil {
-		os.Remove(filepath.Join(a.uploadsDir, stored))
+		os.Remove(n.blobPath(id, ext))
 		httpError(w, http.StatusInternalServerError, "server error")
 		return
 	}
 	if written > maxSize {
-		os.Remove(filepath.Join(a.uploadsDir, stored))
+		os.Remove(n.blobPath(id, ext))
 		httpError(w, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("file too large (max %d MB for this type)", maxSize>>20))
 		return
 	}
 
-	u := UploadInfo{
-		ID:   id,
-		Name: header.Filename,
-		Size: written,
-		MIME: mime,
-		URL:  "/uploads/" + stored,
-	}
-	if err := a.db.insertUpload(u, userIDOf(r), stored); err != nil {
-		log.Printf("upload record: %v", err)
-		httpError(w, http.StatusInternalServerError, "server error")
-		return
-	}
-	writeJSON(w, http.StatusOK, u)
+	writeJSON(w, http.StatusOK, BlobInfo{
+		ID:     id,
+		Name:   header.Filename,
+		Size:   written,
+		MIME:   mime,
+		Origin: n.announce,
+	})
 }
 
-// serveUpload serves stored files. Only raster images are served inline;
+// serveBlob serves stored blobs. Only raster images are served inline;
 // everything else (including SVG/HTML) is a forced download with nosniff.
-func (a *App) serveUpload(w http.ResponseWriter, r *http.Request) {
+func (n *Node) serveBlob(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(r.URL.Path) // strip any traversal
 	if name == "." || name == "/" {
 		http.NotFound(w, r)
 		return
 	}
-	path := filepath.Join(a.uploadsDir, name)
-	f, err := os.Open(path)
+	f, err := os.Open(filepath.Join(n.blobsDir, name))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -120,9 +128,9 @@ func (a *App) serveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	head := make([]byte, 512)
-	n, _ := io.ReadFull(f, head)
+	nRead, _ := io.ReadFull(f, head)
 	f.Seek(0, io.SeekStart)
-	mime := http.DetectContentType(head[:n])
+	mime := http.DetectContentType(head[:nRead])
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if inlineMIME(mime) {

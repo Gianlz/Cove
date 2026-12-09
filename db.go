@@ -3,7 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
-	"time"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -12,93 +12,75 @@ type DB struct {
 	*sql.DB
 }
 
-type User struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
+type Friend struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Addr   string `json:"addr"`
+	Online bool   `json:"online"`
 }
 
 type Channel struct {
-	ID   int64  `json:"id"`
+	ID   string `json:"id"`
 	Name string `json:"name"`
 	Kind string `json:"kind"` // text | dm
 }
 
-type UploadInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
-	MIME string `json:"mime"`
-	URL  string `json:"url"`
-}
-
-type TransferInfo struct {
-	Code   string `json:"code"`
-	Status string `json:"status"` // pending | received | expired | failed
+type BlobInfo struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	MIME   string `json:"mime"`
+	Origin string `json:"origin"` // announce address of the node that holds the bytes
 }
 
 type Message struct {
-	ID        int64         `json:"id"`
-	ChannelID int64         `json:"channel_id"`
-	UserID    int64         `json:"user_id"`
-	Username  string        `json:"username"`
-	Kind      string        `json:"kind"` // text | image | file
-	Body      string        `json:"body"`
-	CreatedAt int64         `json:"created_at"`
-	Upload    *UploadInfo   `json:"upload,omitempty"`
-	Transfer  *TransferInfo `json:"transfer,omitempty"`
+	ID         string    `json:"id"`
+	ChannelID  string    `json:"channel_id"`
+	SenderID   string    `json:"sender_id"`
+	SenderName string    `json:"sender_name"`
+	Kind       string    `json:"kind"` // text | image | file
+	Body       string    `json:"body"`
+	CreatedAt  int64     `json:"created_at"`
+	Blob       *BlobInfo `json:"blob,omitempty"`
 }
 
 const schema = `
-CREATE TABLE IF NOT EXISTS users (
-	id INTEGER PRIMARY KEY,
-	username TEXT NOT NULL UNIQUE,
-	pass_hash TEXT NOT NULL,
-	created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-	token TEXT PRIMARY KEY,
-	user_id INTEGER NOT NULL,
-	expires_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS channels (
-	id INTEGER PRIMARY KEY,
-	name TEXT NOT NULL UNIQUE,
-	kind TEXT NOT NULL DEFAULT 'text'
-);
-CREATE TABLE IF NOT EXISTS channel_members (
-	channel_id INTEGER NOT NULL,
-	user_id INTEGER NOT NULL,
-	PRIMARY KEY (channel_id, user_id)
-);
-CREATE TABLE IF NOT EXISTS messages (
-	id INTEGER PRIMARY KEY,
-	channel_id INTEGER NOT NULL,
-	user_id INTEGER NOT NULL,
-	kind TEXT NOT NULL DEFAULT 'text',
-	body TEXT NOT NULL DEFAULT '',
-	upload_id TEXT,
-	created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
-CREATE TABLE IF NOT EXISTS uploads (
-	id TEXT PRIMARY KEY,
-	user_id INTEGER NOT NULL,
-	filename TEXT NOT NULL,
-	stored_name TEXT NOT NULL,
-	size INTEGER NOT NULL,
-	mime TEXT NOT NULL,
-	created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS transfers (
-	upload_id TEXT PRIMARY KEY,
-	code TEXT NOT NULL,
-	status TEXT NOT NULL DEFAULT 'pending',
-	updated_at INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS meta (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS friends (
+	user_id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	addr TEXT NOT NULL DEFAULT '',
+	online INTEGER NOT NULL DEFAULT 0
+);
+-- per-peer backfill cursor: highest message id received via that peer
+CREATE TABLE IF NOT EXISTS cursors (
+	peer_id TEXT PRIMARY KEY,
+	cursor TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS channels (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'text'
+);
+CREATE TABLE IF NOT EXISTS messages (
+	id TEXT PRIMARY KEY,
+	channel_id TEXT NOT NULL,
+	sender_id TEXT NOT NULL,
+	sender_name TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'text',
+	body TEXT NOT NULL DEFAULT '',
+	blob_id TEXT,
+	blob_name TEXT,
+	blob_size INTEGER,
+	blob_mime TEXT,
+	blob_origin TEXT,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
+CREATE INDEX IF NOT EXISTS idx_messages_id ON messages(id);
 `
 
 func openDB(path string) (*DB, error) {
@@ -112,113 +94,146 @@ func openDB(path string) (*DB, error) {
 	return &DB{sqlDB}, nil
 }
 
-// expirePendingTransfers marks transfers whose croc process died with a
-// previous server run.
-func (d *DB) expirePendingTransfers() error {
-	_, err := d.Exec(`UPDATE transfers SET status='expired', updated_at=? WHERE status='pending'`, time.Now().UnixMilli())
+// ---- meta / identity ----
+
+func (d *DB) metaGet(key string) string {
+	var v string
+	err := d.QueryRow(`SELECT value FROM meta WHERE key=?`, key).Scan(&v)
+	if err != nil {
+		return ""
+	}
+	return v
+}
+
+func (d *DB) metaSet(key, value string) error {
+	_, err := d.Exec(`INSERT INTO meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
 }
 
-func (d *DB) createUser(username, passHash string) (User, error) {
-	now := time.Now().UnixMilli()
-	res, err := d.Exec(`INSERT INTO users(username, pass_hash, created_at) VALUES(?,?,?)`, username, passHash, now)
+func (d *DB) metaGetOrSet(key, value string) (string, error) {
+	cur := d.metaGet(key)
+	if cur != "" {
+		return cur, nil
+	}
+	if err := d.metaSet(key, value); err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+// ---- friends ----
+
+func (d *DB) addFriend(f Friend) error {
+	_, err := d.Exec(`INSERT INTO friends(user_id, name, addr, online) VALUES(?,?,?,?)
+		ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, addr=excluded.addr`,
+		f.ID, f.Name, f.Addr, 0)
+	return err
+}
+
+func (d *DB) removeFriend(id string) error {
+	_, err := d.Exec(`DELETE FROM friends WHERE user_id=?`, id)
+	return err
+}
+
+func (d *DB) friendByID(id string) (*Friend, error) {
+	f := &Friend{}
+	var online int
+	err := d.QueryRow(`SELECT user_id, name, addr, online FROM friends WHERE user_id=?`, id).
+		Scan(&f.ID, &f.Name, &f.Addr, &online)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
 	if err != nil {
-		return User{}, err
+		return nil, err
 	}
-	id, _ := res.LastInsertId()
-	return User{ID: id, Username: username}, nil
+	f.Online = online != 0
+	return f, nil
 }
 
-func (d *DB) userByName(name string) (*User, error) {
-	u := &User{}
-	err := d.QueryRow(`SELECT id, username FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return u, err
-}
-
-func (d *DB) userByID(id int64) (*User, error) {
-	u := &User{}
-	err := d.QueryRow(`SELECT id, username FROM users WHERE id=?`, id).Scan(&u.ID, &u.Username)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return u, err
-}
-
-func (d *DB) listUsers() ([]User, error) {
-	rows, err := d.Query(`SELECT id, username FROM users ORDER BY username`)
+func (d *DB) listFriends() ([]Friend, error) {
+	rows, err := d.Query(`SELECT user_id, name, addr, online FROM friends ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []User
+	var out []Friend
 	for rows.Next() {
-		var u User
-		if err := rows.Scan(&u.ID, &u.Username); err != nil {
+		var f Friend
+		var online int
+		if err := rows.Scan(&f.ID, &f.Name, &f.Addr, &online); err != nil {
 			return nil, err
 		}
-		out = append(out, u)
+		f.Online = online != 0
+		out = append(out, f)
 	}
 	return out, rows.Err()
 }
 
-func (d *DB) createSession(token string, userID int64, ttl time.Duration) error {
-	_, err := d.Exec(`INSERT INTO sessions(token, user_id, expires_at) VALUES(?,?,?)`,
-		token, userID, time.Now().Add(ttl).UnixMilli())
+func (d *DB) setFriendOnline(id string, online bool) error {
+	v := 0
+	if online {
+		v = 1
+	}
+	_, err := d.Exec(`UPDATE friends SET online=? WHERE user_id=?`, v, id)
 	return err
 }
 
-func (d *DB) sessionUser(token string) (*User, error) {
-	if token == "" {
-		return nil, nil
-	}
-	var userID int64
-	var expires int64
-	err := d.QueryRow(`SELECT user_id, expires_at FROM sessions WHERE token=?`, token).Scan(&userID, &expires)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
+// ---- sync cursors ----
+
+func (d *DB) getCursor(peerID string) string {
+	var c string
+	err := d.QueryRow(`SELECT cursor FROM cursors WHERE peer_id=?`, peerID).Scan(&c)
 	if err != nil {
-		return nil, err
+		return ""
 	}
-	if time.Now().UnixMilli() > expires {
-		return nil, nil
-	}
-	return d.userByID(userID)
+	return c
 }
 
-func (d *DB) seedChannel(name string) error {
-	_, err := d.Exec(`INSERT INTO channels(name, kind) VALUES(?, 'text') ON CONFLICT(name) DO NOTHING`, name)
+func (d *DB) setCursor(peerID, cursor string) {
+	d.Exec(`INSERT INTO cursors(peer_id, cursor) VALUES(?,?)
+		ON CONFLICT(peer_id) DO UPDATE SET cursor=excluded.cursor`, peerID, cursor)
+}
+
+// ---- channels ----
+
+// dmChannelID is deterministic: both nodes derive the same id from the pair,
+// so a DM created on either node lands on the same row everywhere.
+func dmChannelID(a, b string) string {
+	if a > b {
+		a, b = b, a
+	}
+	return "dm:" + a + ":" + b
+}
+
+// dmPair parses a dm channel id; ok=false for non-DM ids.
+func dmPair(chID string) (a, b string, ok bool) {
+	parts := strings.Split(chID, ":")
+	if len(parts) != 3 || parts[0] != "dm" {
+		return "", "", false
+	}
+	return parts[1], parts[2], true
+}
+
+func (d *DB) insertChannel(ch Channel) error {
+	_, err := d.Exec(`INSERT INTO channels(id, name, kind) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING`,
+		ch.ID, ch.Name, ch.Kind)
 	return err
 }
 
-func (d *DB) createChannel(name string) (Channel, error) {
-	res, err := d.Exec(`INSERT INTO channels(name, kind) VALUES(?, 'text')`, name)
-	if err != nil {
-		return Channel{}, err
-	}
-	id, _ := res.LastInsertId()
-	return Channel{ID: id, Name: name, Kind: "text"}, nil
-}
-
-func (d *DB) channelByID(id int64) (*Channel, error) {
+func (d *DB) channelByID(id string) (*Channel, error) {
 	c := &Channel{}
 	err := d.QueryRow(`SELECT id, name, kind FROM channels WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return c, err
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
-// channelsForUser returns public text channels plus DM channels the user is in.
-func (d *DB) channelsForUser(userID int64) ([]Channel, error) {
-	rows, err := d.Query(`
-		SELECT id, name, kind FROM channels
-		WHERE kind='text'
-		   OR id IN (SELECT channel_id FROM channel_members WHERE user_id=?)
-		ORDER BY kind DESC, id ASC`, userID)
+func (d *DB) listChannels() ([]Channel, error) {
+	rows, err := d.Query(`SELECT id, name, kind FROM channels ORDER BY kind DESC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -234,178 +249,101 @@ func (d *DB) channelsForUser(userID int64) ([]Channel, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) isChannelMember(chID, userID int64) (bool, error) {
-	var n int
-	err := d.QueryRow(`SELECT COUNT(*) FROM channel_members WHERE channel_id=? AND user_id=?`, chID, userID).Scan(&n)
+// getOrCreateDM derives the deterministic DM channel for a pair. The name is
+// the display name of the *other* member from this node's perspective; the
+// losing side's row keeps whatever name it first learned (names are cosmetic —
+// the id is what matters for dedupe).
+func (d *DB) getOrCreateDM(myID, myName, theirID, theirName string) (Channel, error) {
+	ch := Channel{ID: dmChannelID(myID, theirID), Name: theirName, Kind: "dm"}
+	if err := d.insertChannel(ch); err != nil {
+		return Channel{}, err
+	}
+	return ch, nil
+}
+
+// ---- messages ----
+
+// insertMessage stores a message, ignoring duplicates (id is the dedupe key).
+// Returns true if the row was newly inserted.
+func (d *DB) insertMessage(m Message) (bool, error) {
+	var blobID, blobName, blobMIME, blobOrigin any
+	var blobSize any
+	if m.Blob != nil {
+		blobID, blobName = m.Blob.ID, m.Blob.Name
+		blobSize, blobMIME, blobOrigin = m.Blob.Size, m.Blob.MIME, m.Blob.Origin
+	}
+	res, err := d.Exec(`INSERT OR IGNORE INTO messages
+		(id, channel_id, sender_id, sender_name, kind, body, blob_id, blob_name, blob_size, blob_mime, blob_origin, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, m.ChannelID, m.SenderID, m.SenderName, m.Kind, m.Body,
+		blobID, blobName, blobSize, blobMIME, blobOrigin, m.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
 	return n > 0, err
 }
 
-func (d *DB) channelMemberIDs(chID int64) ([]int64, error) {
-	rows, err := d.Query(`SELECT user_id FROM channel_members WHERE channel_id=?`, chID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
-// dmPartner returns the other member of a DM channel, or nil.
-func (d *DB) dmPartner(chID, userID int64) (*User, error) {
-	ids, err := d.channelMemberIDs(chID)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if id != userID {
-			return d.userByID(id)
-		}
-	}
-	return nil, nil
-}
-
-func (d *DB) getOrCreateDM(a, b int64) (Channel, error) {
-	tx, err := d.Begin()
-	if err != nil {
-		return Channel{}, err
-	}
-	defer tx.Rollback()
-
-	// a DM channel exists only when both users are members of it
-	var c Channel
-	err = tx.QueryRow(`
-		SELECT c.id, c.name, c.kind FROM channels c
-		JOIN channel_members m1 ON m1.channel_id = c.id AND m1.user_id = ?
-		JOIN channel_members m2 ON m2.channel_id = c.id AND m2.user_id = ?
-		WHERE c.kind = 'dm'
-		LIMIT 1`, a, b).Scan(&c.ID, &c.Name, &c.Kind)
-	if err == nil {
-		return c, tx.Commit()
-	}
-	if err != sql.ErrNoRows {
-		return Channel{}, err
-	}
-
-	name := fmt.Sprintf("dm-%d-%d", a, b)
-	if a > b {
-		name = fmt.Sprintf("dm-%d-%d", b, a)
-	}
-	res, err := tx.Exec(`INSERT INTO channels(name, kind) VALUES(?, 'dm')`, name)
-	if err != nil {
-		return Channel{}, err
-	}
-	chID, _ := res.LastInsertId()
-	for _, uid := range []int64{a, b} {
-		if _, err := tx.Exec(`INSERT INTO channel_members(channel_id, user_id) VALUES(?,?)`, chID, uid); err != nil {
-			return Channel{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return Channel{}, err
-	}
-	return Channel{ID: chID, Name: name, Kind: "dm"}, nil
-}
-
-func (d *DB) insertUpload(u UploadInfo, userID int64, storedName string) error {
-	_, err := d.Exec(`INSERT INTO uploads(id, user_id, filename, stored_name, size, mime, created_at) VALUES(?,?,?,?,?,?,?)`,
-		u.ID, userID, u.Name, storedName, u.Size, u.MIME, time.Now().UnixMilli())
-	return err
-}
-
-func (d *DB) uploadByID(id string) (*UploadInfo, string, error) {
-	var u UploadInfo
-	var stored string
-	err := d.QueryRow(`SELECT id, filename, size, mime, stored_name FROM uploads WHERE id=?`, id).
-		Scan(&u.ID, &u.Name, &u.Size, &u.MIME, &stored)
-	if err == sql.ErrNoRows {
-		return nil, "", nil
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	u.URL = "/uploads/" + stored
-	return &u, stored, nil
-}
-
-func (d *DB) uploadOwner(id string) (int64, error) {
-	var uid int64
-	err := d.QueryRow(`SELECT user_id FROM uploads WHERE id=?`, id).Scan(&uid)
-	if err == sql.ErrNoRows {
-		return 0, nil
-	}
-	return uid, err
-}
-
-func (d *DB) insertMessage(channelID, userID int64, kind, body, uploadID string) (Message, error) {
-	res, err := d.Exec(`INSERT INTO messages(channel_id, user_id, kind, body, upload_id, created_at) VALUES(?,?,?,?,?,?)`,
-		channelID, userID, kind, body, nullable(uploadID), time.Now().UnixMilli())
-	if err != nil {
-		return Message{}, err
-	}
-	id, _ := res.LastInsertId()
-	return d.messageByID(id)
-}
-
-func nullable(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func (d *DB) messageByID(id int64) (Message, error) {
-	const q = `
-		SELECT m.id, m.channel_id, m.user_id, u.username, m.kind, m.body, m.created_at,
-		       up.id, up.filename, up.size, up.mime, up.stored_name,
-		       t.code, t.status
-		FROM messages m
-		JOIN users u ON u.id = m.user_id
-		LEFT JOIN uploads up ON up.id = m.upload_id
-		LEFT JOIN transfers t ON t.upload_id = m.upload_id
-		WHERE m.id = ?`
+func scanMessage(row interface {
+	Scan(...any) error
+}) (Message, error) {
 	var (
-		m                              Message
-		upID, upName, upStored, upMIME sql.NullString
-		upSize                         sql.NullInt64
-		trCode, trStatus               sql.NullString
+		m                                      Message
+		blobID, blobName, blobMIME, blobOrigin sql.NullString
+		blobSize                               sql.NullInt64
 	)
-	err := d.QueryRow(q, id).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Kind, &m.Body, &m.CreatedAt,
-		&upID, &upName, &upSize, &upMIME, &upStored, &trCode, &trStatus)
+	err := row.Scan(&m.ID, &m.ChannelID, &m.SenderID, &m.SenderName, &m.Kind, &m.Body, &m.CreatedAt,
+		&blobID, &blobName, &blobSize, &blobMIME, &blobOrigin)
 	if err != nil {
 		return Message{}, err
 	}
-	if upID.Valid {
-		m.Upload = &UploadInfo{ID: upID.String, Name: upName.String, Size: upSize.Int64, MIME: upMIME.String, URL: "/uploads/" + upStored.String}
-	}
-	if trCode.Valid {
-		m.Transfer = &TransferInfo{Code: trCode.String, Status: trStatus.String}
+	if blobID.Valid {
+		m.Blob = &BlobInfo{ID: blobID.String, Name: blobName.String, Size: blobSize.Int64, MIME: blobMIME.String, Origin: blobOrigin.String}
 	}
 	return m, nil
 }
 
-func (d *DB) listMessages(channelID int64, before int64, limit int) ([]Message, error) {
-	q := `
-		SELECT m.id, m.channel_id, m.user_id, u.username, m.kind, m.body, m.created_at,
-		       up.id, up.filename, up.size, up.mime, up.stored_name,
-		       t.code, t.status
-		FROM messages m
-		JOIN users u ON u.id = m.user_id
-		LEFT JOIN uploads up ON up.id = m.upload_id
-		LEFT JOIN transfers t ON t.upload_id = m.upload_id
-		WHERE m.channel_id = ?`
-	args := []any{channelID}
-	if before > 0 {
-		q += ` AND m.id < ?`
-		args = append(args, before)
+const messageCols = `id, channel_id, sender_id, sender_name, kind, body, created_at,
+	blob_id, blob_name, blob_size, blob_mime, blob_origin`
+
+func (d *DB) messageByID(id string) (*Message, error) {
+	m, err := scanMessage(d.QueryRow(`SELECT `+messageCols+` FROM messages WHERE id=?`, id))
+	if err == sql.ErrNoRows {
+		return nil, nil
 	}
-	q += ` ORDER BY m.id DESC LIMIT ?`
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// messagesAfter returns messages with id > afterID in id order — the backfill
+// stream. UUIDv7 ids sort chronologically as strings.
+func (d *DB) messagesAfter(afterID string, limit int) ([]Message, error) {
+	rows, err := d.Query(`SELECT `+messageCols+` FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?`, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) listMessages(channelID, beforeID string, limit int) ([]Message, error) {
+	q := `SELECT ` + messageCols + ` FROM messages WHERE channel_id = ?`
+	args := []any{channelID}
+	if beforeID != "" {
+		q += ` AND id < ?`
+		args = append(args, beforeID)
+	}
+	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := d.Query(q, args...)
@@ -413,76 +351,19 @@ func (d *DB) listMessages(channelID int64, before int64, limit int) ([]Message, 
 		return nil, err
 	}
 	defer rows.Close()
-
 	var out []Message
 	for rows.Next() {
-		var (
-			m                              Message
-			upID, upName, upStored, upMIME sql.NullString
-			upSize                         sql.NullInt64
-			trCode, trStatus               sql.NullString
-		)
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Kind, &m.Body, &m.CreatedAt,
-			&upID, &upName, &upSize, &upMIME, &upStored, &trCode, &trStatus); err != nil {
+		m, err := scanMessage(rows)
+		if err != nil {
 			return nil, err
-		}
-		if upID.Valid {
-			m.Upload = &UploadInfo{ID: upID.String, Name: upName.String, Size: upSize.Int64, MIME: upMIME.String, URL: "/uploads/" + upStored.String}
-		}
-		if trCode.Valid {
-			m.Transfer = &TransferInfo{Code: trCode.String, Status: trStatus.String}
 		}
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// reverse to chronological order
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
-}
-
-func (d *DB) insertTransfer(uploadID, code string) error {
-	_, err := d.Exec(`INSERT INTO transfers(upload_id, code, status, updated_at) VALUES(?,?,'pending',?)`,
-		uploadID, code, time.Now().UnixMilli())
-	return err
-}
-
-func (d *DB) setTransferStatus(uploadID, status string) error {
-	_, err := d.Exec(`UPDATE transfers SET status=?, updated_at=? WHERE upload_id=?`, status, time.Now().UnixMilli(), uploadID)
-	return err
-}
-
-func (d *DB) channelByName(name string) (*Channel, error) {
-	c := &Channel{}
-	err := d.QueryRow(`SELECT id, name, kind FROM channels WHERE name=?`, name).Scan(&c.ID, &c.Name, &c.Kind)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return c, err
-}
-
-func (d *DB) metaSet(key, value string) (string, error) {
-	_, err := d.Exec(`INSERT INTO meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
-	if err != nil {
-		return "", err
-	}
-	return value, nil
-}
-
-func (d *DB) metaGetOrSet(key, value string) (string, error) {
-	var cur string
-	err := d.QueryRow(`SELECT value FROM meta WHERE key=?`, key).Scan(&cur)
-	if err == sql.ErrNoRows {
-		if _, err := d.Exec(`INSERT INTO meta(key, value) VALUES(?,?)`, key, value); err != nil {
-			return "", err
-		}
-		return value, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return cur, nil
 }
