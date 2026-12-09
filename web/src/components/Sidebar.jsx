@@ -1,4 +1,4 @@
-import { IconHash, IconPlus, IconPower } from "./icons";
+import { IconHash, IconPlus, IconPower, IconSettings } from "./icons";
 
 const SECTION = "px-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
 
@@ -11,6 +11,7 @@ export default function Sidebar({
   onSelect,
   onCreateChannel,
   onOpenDM,
+  onOpenSettings,
   onLogout,
 }) {
   const textChannels = channels.filter((c) => c.kind === "text");
@@ -98,14 +99,24 @@ export default function Sidebar({
           </span>
           <span className="truncate text-sm font-medium text-txt">{me.username}</span>
         </div>
-        <button
-          onClick={onLogout}
-          title="Log out"
-          aria-label="Log out"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bad"
-        >
-          <IconPower className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            onClick={onOpenSettings}
+            title="Audio & video settings"
+            aria-label="Audio & video settings"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bright"
+          >
+            <IconSettings className="h-4 w-4" />
+          </button>
+          <button
+            onClick={onLogout}
+            title="Log out"
+            aria-label="Log out"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bad"
+          >
+            <IconPower className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </nav>
   );

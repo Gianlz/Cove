@@ -1,16 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { level, micConstraints } from "../audio";
 import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff } from "./icons";
-
-// RMS volume (0..1) of an analyser's current time-domain frame
-function level(a) {
-  a.an.getByteTimeDomainData(a.buf);
-  let sum = 0;
-  for (let i = 0; i < a.buf.length; i++) {
-    const v = (a.buf[i] - 128) / 128;
-    sum += v * v;
-  }
-  return Math.sqrt(sum / a.buf.length);
-}
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
@@ -20,7 +10,7 @@ function level(a) {
 // (and the control dock) is a floating window — drag it by the header,
 // resize it from the edges, click to stack it on top, double-click to
 // maximize. Nothing is tiled automatically once you've placed it.
-export default function CallPanel({ panelRef, me, iceServers, channel, peers, sendSignal, onLeave }) {
+export default function CallPanel({ panelRef, me, iceServers, channel, peers, settings, sendSignal, onLeave }) {
   const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, analyser, videoEl}
   const micStream = useRef(null);
   const camStream = useRef(null);
@@ -45,6 +35,8 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   const localAnalyser = useRef(null);
   const speakState = useRef({}); // key -> {on, quiet}
   const [speaking, setSpeaking] = useState({}); // key -> bool
+  const thresholdRef = useRef(settings.threshold); // live-tunable from settings
+  thresholdRef.current = settings.threshold;
 
   const signal = (to, data) => sendSignal({ type: "call.signal", to, data });
 
@@ -185,7 +177,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
         const now = performance.now();
         let s = speakState.current[key];
         if (!s) s = speakState.current[key] = { on: false, quiet: now };
-        if (an && level(an) > 0.02) {
+        if (an && level(an) > thresholdRef.current) {
           s.on = true;
           s.quiet = now;
         } else if (s.on && now - s.quiet > 350) {
@@ -208,7 +200,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   useEffect(() => {
     let cancelled = false;
     navigator.mediaDevices
-      .getUserMedia({ audio: true })
+      .getUserMedia({ audio: micConstraints(settings) })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -289,7 +281,9 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: settings.camId ? { ideal: settings.camId } : undefined, width: 1280, height: 720 },
+      });
       camStream.current = stream;
       if (!screenStream.current) {
         pcs.current.forEach(({ pc }) => pc.addTrack(stream.getVideoTracks()[0], stream));

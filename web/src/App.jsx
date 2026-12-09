@@ -5,6 +5,8 @@ import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import CallPanel from "./components/CallPanel";
 import Lightbox from "./components/Lightbox";
+import Settings from "./components/Settings";
+import { loadSettings, saveSettings } from "./settings";
 import { IconMessageSquare } from "./components/icons";
 
 export default function App() {
@@ -17,6 +19,16 @@ export default function App() {
   const [messages, setMessages] = useState({}); // channelID -> Message[]
   const [connected, setConnected] = useState(false);
   const [lightbox, setLightbox] = useState(null); // upload URL
+  const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const updateSettings = useCallback((patch) => {
+    setSettings((s) => {
+      const next = { ...s, ...patch };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
 
   // call state
   const [callChannel, setCallChannel] = useState(null);
@@ -248,6 +260,7 @@ export default function App() {
         onSelect={openChannel}
         onCreateChannel={createChannel}
         onOpenDM={openDM}
+        onOpenSettings={() => setSettingsOpen(true)}
         onLogout={logout}
       />
       <main className="flex min-w-0 flex-1 flex-col bg-ink">
@@ -282,11 +295,13 @@ export default function App() {
           iceServers={iceServers}
           channel={callChannelObj}
           peers={callPeers}
+          settings={settings}
           sendSignal={sendEvent}
           onLeave={leaveCall}
         />
       )}
       {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
+      {settingsOpen && <Settings settings={settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
