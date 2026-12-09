@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IconCheck, IconCopy, IconDownload, IconFileText } from "./icons";
 
 function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -32,7 +33,7 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
       <div className="relative w-10 shrink-0">
         {grouped ? (
           // timestamp fades into the avatar gutter on hover
-          <span className="absolute right-0 top-1 w-10 text-right font-ui text-[10px] text-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+          <span className="absolute right-0 top-1 w-10 text-right font-ui text-xs text-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100">
             {fmtTime(msg.created_at)}
           </span>
         ) : (
@@ -55,7 +56,7 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
 
         {msg.kind === "image" && msg.upload && (
           <div>
-            {msg.body && <div className="mb-1.5 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
+            {msg.body && <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
             <img
               src={msg.upload.url}
               alt={msg.upload.name}
@@ -67,8 +68,10 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
 
         {msg.kind === "file" && msg.upload && (
           <div className="max-w-md rounded-xl border border-line bg-card p-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pop text-xl">📄</span>
+            <div className="flex items-center gap-2">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pop text-dim">
+                <IconFileText className="h-5 w-5" />
+              </span>
               <div className="min-w-0">
                 <div className="truncate font-medium text-bright">{msg.upload.name}</div>
                 <div className="font-ui text-xs text-mute">{fmtSize(msg.upload.size)}</div>
@@ -77,27 +80,28 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
               <a
                 href={msg.upload.url}
                 download={msg.upload.name}
-                className="shrink-0 rounded-lg bg-txt px-2.5 py-1.5 font-ui text-xs font-semibold text-deep transition hover:bg-bright"
+                className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-txt px-3 font-ui text-xs font-semibold text-deep transition hover:bg-bright"
               >
+                <IconDownload className="h-4 w-4" />
                 Download
               </a>
             </div>
             {msg.transfer && (
-              <div className="mt-2.5 border-t border-white/[0.06] pt-2.5 text-xs">
+              <div className="mt-3 border-t border-white/[0.06] pt-3 text-xs">
                 <div className="flex items-center gap-2">
                   <span className="text-mute">
                     Fast transfer:{" "}
-                    <code className="rounded-md border border-line bg-deep px-1.5 py-0.5 font-ui text-dim">
+                    <code className="rounded-sm border border-line bg-deep px-2 py-0.5 font-ui text-dim">
                       croc {msg.transfer.code}
                     </code>
                   </span>
                   <button
                     onClick={copyCode}
-                    className="text-mute transition hover:text-bright"
+                    className="flex h-6 w-6 items-center justify-center rounded text-mute transition hover:text-bright"
                     title="Copy receive command"
                     aria-label="Copy receive command"
                   >
-                    {copied ? "✓" : "⧉"}
+                    {copied ? <IconCheck className="h-4 w-4 text-ok" /> : <IconCopy className="h-4 w-4" />}
                   </button>
                   <span
                     className={
@@ -108,7 +112,7 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
                     {msg.transfer.status}
                   </span>
                 </div>
-                <div className="mt-1.5 text-mute">
+                <div className="mt-2 text-mute">
                   Friends run <code className="font-ui">croc {msg.transfer.code}</code> in a terminal (requires{" "}
                   <a
                     href="https://getcroc.com"
@@ -119,7 +123,7 @@ export default function Message({ msg, me, grouped, onOpenLightbox }) {
                     croc
                   </a>
                   )
-                  {msg.transfer.status === "received" && " — transfer complete ✓"}
+                  {msg.transfer.status === "received" && " — transfer complete"}
                   {msg.transfer.status === "pending" && " — waiting for someone to pick it up (expires in 6h)"}
                 </div>
               </div>

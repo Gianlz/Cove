@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+/* ══ the cove spacing pattern ═══════════════════════════════════
+   grid      4px base. Every margin/padding/gap/position is on it.
+   scale     2, 4, 8, 12, 16, 20, 24, 32, 40, 48 px only
+             (tailwind 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12). No 6/10/14px.
+   radius    4 (sm), 8 (lg), 12 (xl), 16 (2xl), full. No 6px (md).
+   controls  fixed squares: 24 (h-6), 32 (h-8), 40 (h-10), 48 (h-12).
+             Buttons/inputs are h-8 or h-10, never content-height.
+   icons     12 (h-3), 16 (h-4), 20 (h-5). SVG only — never emojis.
+   type      12 (xs), 14 (sm), 16 (base), 18 (lg), 24 (2xl), 30 (3xl).
+             No arbitrary text-[..px] sizes.
+   audit     grep -rnE "(p|m|t|b|l|r|gap|w|h|inset|top|bottom|left|right)-(1\.5|2\.5|3\.5|7|9)\b" web/src
+             must return nothing.
+   ═══════════════════════════════════════════════════════════════ */
+
 /* ── Medusa Obsidian Marble tokens ─────────────────────────────
    Surface ladder: deep (sidebar) → ink (chat) → card (elevated).
    Mono for UI chrome, system sans for reading long messages. */
@@ -37,7 +51,6 @@ body {
   background: var(--color-ink);
   color: var(--color-txt);
   font-family: var(--font-body);
-  font-size: 15px;
   -webkit-font-smoothing: antialiased;
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconVideo, IconVideoOff, IconX } from "./icons";
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
@@ -274,11 +275,14 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
             </span>
           </div>
         )}
-        <span className="absolute bottom-1 left-1 rounded-md bg-black/60 px-1.5 py-0.5 font-ui text-xs text-txt">
+        <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/60 px-2 py-0.5 font-ui text-xs text-txt">
           {p.username}
         </span>
         {screenPeers.includes(p.id) && (
-          <span className="absolute right-1 top-1 rounded-md bg-black/60 px-1.5 py-0.5 font-ui text-xs text-txt">🖥 sharing</span>
+          <span className="absolute right-1 top-1 flex items-center gap-1 rounded-sm bg-black/60 px-2 py-0.5 font-ui text-xs text-txt">
+            <IconMonitor className="h-3 w-3" />
+            sharing
+          </span>
         )}
       </div>
     );
@@ -288,20 +292,21 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     <>
       <div className="fade-in fixed bottom-4 left-64 z-40 w-80 rounded-xl border border-line bg-card/95 p-3 shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md">
       <div className="mb-2 flex items-center justify-between">
-        <span className="font-ui text-sm font-semibold text-bright">
+        <span className="flex items-center gap-2 font-ui text-sm font-semibold text-bright">
+          <IconPhoneOff className="h-4 w-4 text-ok" />
           {channel.kind === "dm" ? "DM call" : "#" + channel.name} — in call
         </span>
         <span className="font-ui text-xs text-mute">{peers.length + 1} total</span>
       </div>
 
       {err && (
-        <div className="mb-2 rounded-lg border border-bad/25 bg-bad/10 px-2 py-1.5 font-ui text-xs text-bad" role="alert">
+        <div className="mb-2 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad" role="alert">
           {err}
         </div>
       )}
       {!ready && !err && (
         <div className="mb-2 font-ui text-xs text-mute">
-          <span className="pulse-soft mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warn align-middle" />
+          <span className="pulse-soft mr-2 inline-block h-2 w-2 rounded-full bg-warn align-middle" />
           waiting for microphone…
         </div>
       )}
@@ -327,8 +332,10 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
               </span>
             </div>
           )}
-          <span className="absolute bottom-1 left-1 rounded-md bg-black/60 px-1.5 py-0.5 font-ui text-xs text-txt">
-            {me.username} (you){micOn ? "" : " 🚫"}{sharing ? " 🖥" : ""}
+          <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/60 px-2 py-0.5 font-ui text-xs text-txt">
+            {me.username} (you)
+            {!micOn && <IconMicOff className="h-3 w-3" />}
+            {sharing && <IconMonitor className="h-3 w-3" />}
           </span>
         </div>
         {peers.map(peerTile)}
@@ -340,47 +347,47 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
           title={micOn ? "Mute microphone" : "Unmute microphone"}
           aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
           className={
-            "h-10 w-10 rounded-full text-base transition-all duration-200 active:scale-95 " +
+            "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
             (micOn
               ? "bg-pop text-dim ring-1 ring-line hover:bg-white/[0.06] hover:text-bright"
               : "bg-bad/15 text-bad ring-1 ring-bad/30 hover:bg-bad/25")
           }
         >
-          {micOn ? "🎙" : "🔇"}
+          {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
         </button>
         <button
           onClick={toggleVideo}
           title={camOn ? "Turn camera off" : "Turn camera on"}
           aria-label={camOn ? "Turn camera off" : "Turn camera on"}
           className={
-            "h-10 w-10 rounded-full text-base transition-all duration-200 active:scale-95 " +
+            "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
             (camOn
               ? "bg-line text-bright ring-1 ring-white/15 hover:bg-white/[0.1]"
               : "bg-pop text-mute ring-1 ring-line hover:bg-white/[0.06] hover:text-dim")
           }
         >
-          {camOn ? "📹" : "🚫"}
+          {camOn ? <IconVideo className="h-5 w-5" /> : <IconVideoOff className="h-5 w-5" />}
         </button>
         <button
           onClick={toggleScreen}
           title={sharing ? "Stop screen share" : "Share screen"}
           aria-label={sharing ? "Stop screen share" : "Share screen"}
           className={
-            "h-10 w-10 rounded-full text-base transition-all duration-200 active:scale-95 " +
+            "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
             (sharing
               ? "bg-ok/15 text-ok ring-1 ring-ok/30 hover:bg-ok/25"
               : "bg-pop text-mute ring-1 ring-line hover:bg-white/[0.06] hover:text-dim")
           }
         >
-          🖥
+          <IconMonitor className="h-5 w-5" />
         </button>
         <button
           onClick={onLeave}
           title="Leave call"
           aria-label="Leave call"
-          className="h-10 w-10 rounded-full bg-bad text-base text-deep transition-all duration-200 hover:opacity-85 active:scale-95"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-bad text-deep transition-all duration-200 hover:opacity-85 active:scale-95"
         >
-          📞
+          <IconPhoneOff className="h-5 w-5" />
         </button>
       </div>
       </div>
@@ -403,9 +410,10 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
               <button
                 onClick={() => setExpanded(null)}
                 aria-label="Close spotlight"
-                className="rounded-lg border border-line bg-pop px-2.5 py-1 text-xs transition hover:border-white/20 hover:text-bright"
+                className="flex items-center gap-2 rounded-lg border border-line bg-pop px-3 py-1 text-xs transition hover:border-white/20 hover:text-bright"
               >
-                ✕ close (Esc)
+                <IconX className="h-3 w-3" />
+                Close (Esc)
               </button>
             </div>
           </div>

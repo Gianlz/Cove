@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { IconX } from "./icons";
 
 export default function Lightbox({ url, onClose }) {
   useEffect(() => {
@@ -9,7 +10,7 @@ export default function Lightbox({ url, onClose }) {
 
   return (
     <div
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-8 backdrop-blur-sm"
+      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-label="Image preview"
@@ -23,9 +24,9 @@ export default function Lightbox({ url, onClose }) {
         onClick={onClose}
         aria-label="Close preview"
         title="Close (Esc)"
-        className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-pop text-dim transition hover:border-white/20 hover:text-bright"
+        className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-line bg-pop text-dim transition hover:border-white/20 hover:text-bright"
       >
-        ✕
+        <IconX className="h-4 w-4" />
       </button>
     </div>
   );

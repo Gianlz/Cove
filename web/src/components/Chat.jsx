@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import Message from "./Message";
+import { IconHash, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "./icons";
 
 const MAX_BODY = 2000;
 const MAX_IMAGE = 25 * 1024 * 1024;
@@ -97,13 +98,14 @@ export default function Chat({
   return (
     <>
       <header className="flex items-center gap-3 border-b border-white/[0.06] bg-ink/85 px-5 py-3 backdrop-blur">
-        <h2 className="truncate font-semibold text-bright">
-          {channel.kind !== "dm" && <span className="mr-1 font-ui text-mute">#</span>}
-          {title}
+        <h2 className="flex min-w-0 items-center gap-2 truncate font-semibold text-bright">
+          {channel.kind !== "dm" && <IconHash className="h-4 w-4 shrink-0 text-mute" />}
+          <span className="truncate">{title}</span>
         </h2>
         {callMembers > 0 && (
-          <span className="shrink-0 rounded-full border border-ok/25 bg-ok/10 px-2 py-0.5 font-ui text-xs text-ok">
-            📞 {callMembers} in call
+          <span className="flex shrink-0 items-center gap-1 rounded-full border border-ok/25 bg-ok/10 px-2 py-0.5 font-ui text-xs text-ok">
+            <IconPhone className="h-3 w-3" />
+            {callMembers} in call
           </span>
         )}
         <div className="flex-1" />
@@ -111,26 +113,27 @@ export default function Chat({
           <button
             onClick={onJoinCall}
             disabled={!connected}
-            className="shrink-0 rounded-full border border-ok/30 px-3.5 py-1.5 font-ui text-sm text-ok transition hover:bg-ok/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-ok/30 px-4 font-ui text-sm text-ok transition hover:bg-ok/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
             title={connected ? "Start a voice/video call in this channel" : "connect first"}
           >
-            📞 Call
+            <IconPhone className="h-4 w-4" />
+            Call
           </button>
         )}
       </header>
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
         {messages.length === 0 ? (
-          <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-3 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-card font-ui text-2xl text-dim">
-              {channel.kind === "dm" ? "✦" : "#"}
+          <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-4 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-card text-dim">
+              {channel.kind === "dm" ? <IconMessageSquare className="h-5 w-5" /> : <IconHash className="h-5 w-5" />}
             </div>
             <p className="text-sm text-mute">
               {channel.kind === "dm"
                 ? `This is the beginning of your direct message with ${title}.`
                 : `This is the start of #${title}.`}
             </p>
-            <p className="text-sm text-faint">Say hi 👋</p>
+            <p className="text-sm text-faint">Say hi.</p>
           </div>
         ) : (
           messages.map((m, i) => {
@@ -147,7 +150,7 @@ export default function Chat({
                 {newDay && (
                   <div className="my-5 flex items-center gap-3" role="separator">
                     <div className="h-px flex-1 bg-white/[0.08]" />
-                    <span className="font-ui text-[11px] font-semibold uppercase tracking-[0.12em] text-mute">
+                    <span className="font-ui text-xs font-semibold uppercase tracking-widest text-mute">
                       {dayLabel(m.created_at)}
                     </span>
                     <div className="h-px flex-1 bg-white/[0.08]" />
@@ -164,17 +167,18 @@ export default function Chat({
       <div className="px-5 pb-5">
         {pending && (
           <div className="msg-in mb-2 flex items-center gap-2 rounded-lg border border-line bg-pop px-3 py-2 text-sm text-dim">
-            <span>
-              📎 <span className="text-txt">{pending.file.name}</span>
+            <IconPaperclip className="h-4 w-4 shrink-0 text-mute" />
+            <span className="truncate">
+              <span className="text-txt">{pending.file.name}</span>
             </span>
-            <span className="font-ui text-xs text-mute">({(pending.file.size / 1024 / 1024).toFixed(1)} MB)</span>
+            <span className="shrink-0 font-ui text-xs text-mute">({(pending.file.size / 1024 / 1024).toFixed(1)} MB)</span>
             <div className="flex-1" />
             <button
               onClick={() => setPending(null)}
               aria-label="Remove attachment"
-              className="text-mute transition hover:text-bright"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-mute transition hover:text-bright"
             >
-              ✕
+              <IconX className="h-4 w-4" />
             </button>
           </div>
         )}
@@ -183,9 +187,9 @@ export default function Chat({
             onClick={() => fileInput.current.click()}
             title="Attach image or file"
             aria-label="Attach image or file"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-mute transition hover:bg-white/[0.06] hover:text-bright"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
           >
-            ＋
+            <IconPaperclip className="h-5 w-5" />
           </button>
           <input ref={fileInput} type="file" className="hidden" onChange={pickFile} />
           <textarea
@@ -197,12 +201,12 @@ export default function Chat({
             onKeyDown={onKeyDown}
             placeholder={`Message ${channel.kind === "dm" ? title : "#" + title}`}
             aria-label="Message input"
-            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] text-txt outline-none placeholder:text-mute"
+            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-txt outline-none placeholder:text-mute"
           />
           <button
             onClick={send}
             disabled={uploading || (!text.trim() && !pending)}
-            className="h-9 shrink-0 rounded-lg bg-txt px-4 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-10 shrink-0 rounded-lg bg-txt px-4 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {uploading ? "Uploading…" : "Send"}
           </button>

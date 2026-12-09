@@ -5,6 +5,7 @@ import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import CallPanel from "./components/CallPanel";
 import Lightbox from "./components/Lightbox";
+import { IconMessageSquare } from "./components/icons";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -225,7 +226,7 @@ export default function App() {
       <div className="flex h-full items-center justify-center bg-ink">
         <span className="fade-in font-ui text-lg font-bold tracking-tight text-bright">
           cove<span className="text-ok">.</span>
-          <span className="pulse-soft ml-2 inline-block h-1.5 w-1.5 rounded-full bg-ok align-middle" />
+          <span className="pulse-soft ml-2 inline-block h-2 w-2 rounded-full bg-ok align-middle" />
         </span>
       </div>
     );
@@ -251,7 +252,7 @@ export default function App() {
       />
       <main className="flex min-w-0 flex-1 flex-col bg-ink">
         {!connected && active && (
-          <div className="fade-in border-b border-warn/20 bg-warn/10 px-4 py-1.5 text-center font-ui text-xs text-warn">
+          <div className="fade-in border-b border-warn/20 bg-warn/10 px-4 py-1 text-center font-ui text-xs text-warn">
             Connection lost — reconnecting…
           </div>
         )}
@@ -269,7 +270,7 @@ export default function App() {
           />
         ) : (
           <div className="fade-in flex flex-1 flex-col items-center justify-center gap-2 text-center">
-            <span className="font-ui text-3xl text-line">◌</span>
+            <IconMessageSquare className="h-5 w-5 text-faint" />
             <p className="text-sm text-mute">Pick a channel to start chatting</p>
           </div>
         )}

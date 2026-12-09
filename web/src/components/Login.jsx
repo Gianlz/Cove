@@ -27,8 +27,8 @@ export default function Login({ onAuthed }) {
   }
 
   const input =
-    "w-full rounded-lg border border-line bg-pop px-3 py-2.5 text-[15px] text-txt outline-none transition-colors duration-200 placeholder:text-mute focus:border-[rgba(232,232,230,0.35)]";
-  const label = "mb-1.5 font-ui text-[11px] font-semibold uppercase tracking-[0.14em] text-mute";
+    "w-full rounded-lg border border-line bg-pop px-3 py-2 text-txt outline-none transition-colors duration-200 placeholder:text-mute focus:border-[rgba(232,232,230,0.35)]";
+  const label = "mb-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
 
   return (
     <div
@@ -44,7 +44,7 @@ export default function Login({ onAuthed }) {
         <h1 className="text-center font-ui text-2xl font-bold tracking-tight text-bright">
           cove<span className="text-ok">.</span>
         </h1>
-        <p className="mb-7 mt-1.5 text-center text-sm text-mute">
+        <p className="mb-6 mt-2 text-center text-sm text-mute">
           {mode === "login" ? "Welcome back — sign in to keep talking." : "Join with an invite code from a member."}
         </p>
 
@@ -92,7 +92,7 @@ export default function Login({ onAuthed }) {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-txt py-2.5 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-10 w-full items-center justify-center rounded-lg bg-txt font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "…" : mode === "login" ? "Sign In" : "Create Account"}
         </button>
