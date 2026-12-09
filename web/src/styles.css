@@ -78,7 +78,9 @@ body {
   background: transparent;
 }
 
-:focus-visible {
+/* keyboard focus ring for controls; text fields are excluded — they always
+   match :focus-visible (even on mouse click) and get their own border styling */
+:focus-visible:not(input):not(textarea):not(select) {
   outline: 1.5px solid rgba(232, 232, 230, 0.3);
   outline-offset: 1px;
 }
