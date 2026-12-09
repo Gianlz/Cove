@@ -10,7 +10,7 @@ export default function Lightbox({ url, onClose }) {
 
   return (
     <div
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6 backdrop-blur-sm"
+      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-deep/95 p-6 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-label="Image preview"

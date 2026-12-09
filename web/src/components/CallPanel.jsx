@@ -253,7 +253,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
             : undefined
         }
         title={hasVideo ? "Click to expand" : undefined}
-        className={"relative aspect-video overflow-hidden rounded-lg bg-deep ring-1 ring-white/5" + (hasVideo ? " cursor-pointer transition hover:ring-white/15" : "")}
+        className={"relative aspect-video overflow-hidden rounded-lg bg-deep ring-1 ring-white/[0.08]" + (hasVideo ? " cursor-pointer transition hover:ring-white/20" : "")}
       >
         {hasVideo ? (
           <video
@@ -275,11 +275,11 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
             </span>
           </div>
         )}
-        <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/60 px-2 py-0.5 font-ui text-xs text-txt">
+        <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-deep/85 px-2 py-0.5 font-ui text-xs text-dim ring-1 ring-white/10">
           {p.username}
         </span>
         {screenPeers.includes(p.id) && (
-          <span className="absolute right-1 top-1 flex items-center gap-1 rounded-sm bg-black/60 px-2 py-0.5 font-ui text-xs text-txt">
+          <span className="absolute right-1 top-1 flex items-center gap-1 rounded-sm bg-ok/15 px-2 py-0.5 font-ui text-xs text-ok ring-1 ring-ok/25">
             <IconMonitor className="h-3 w-3" />
             sharing
           </span>
@@ -291,22 +291,23 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   return (
     <>
       <div className="fade-in fixed bottom-4 left-64 z-40 w-80 rounded-xl border border-line bg-card/95 p-3 shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="flex items-center gap-2 font-ui text-sm font-semibold text-bright">
-          <IconPhoneOff className="h-4 w-4 text-ok" />
-          {channel.kind === "dm" ? "DM call" : "#" + channel.name} — in call
+      <div className="mb-3 flex items-center gap-2">
+        <span className={"h-2 w-2 shrink-0 rounded-full " + (ready ? "pulse-soft bg-ok" : "bg-warn")} />
+        <span className="truncate font-ui text-xs font-semibold uppercase tracking-widest text-bright">
+          {channel.kind === "dm" ? "DM call" : "#" + channel.name}
         </span>
-        <span className="font-ui text-xs text-mute">{peers.length + 1} total</span>
+        <div className="flex-1" />
+        <span className="shrink-0 font-ui text-xs text-mute">{peers.length + 1} total</span>
       </div>
 
       {err && (
-        <div className="mb-2 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad" role="alert">
+        <div className="mb-3 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad" role="alert">
           {err}
         </div>
       )}
       {!ready && !err && (
-        <div className="mb-2 font-ui text-xs text-mute">
-          <span className="pulse-soft mr-2 inline-block h-2 w-2 rounded-full bg-warn align-middle" />
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-warn/20 bg-warn/10 px-3 py-2 font-ui text-xs text-warn">
+          <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
           waiting for microphone…
         </div>
       )}
@@ -315,7 +316,7 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
         <div
           onClick={(camOn || sharing) && localVideo ? () => setExpanded({ label: me.username + " (you)", stream: localVideo }) : undefined}
           title={(camOn || sharing) && localVideo ? "Click to expand" : undefined}
-          className={"relative aspect-video overflow-hidden rounded-lg bg-deep ring-1 ring-white/5" + ((camOn || sharing) && localVideo ? " cursor-pointer transition hover:ring-white/15" : "")}
+          className={"relative aspect-video overflow-hidden rounded-lg bg-deep ring-1 ring-white/[0.08]" + ((camOn || sharing) && localVideo ? " cursor-pointer transition hover:ring-white/20" : "")}
         >
           {(camOn || sharing) && localVideo ? (
             <video
@@ -332,69 +333,71 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
               </span>
             </div>
           )}
-          <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/60 px-2 py-0.5 font-ui text-xs text-txt">
+          <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-deep/85 px-2 py-0.5 font-ui text-xs text-dim ring-1 ring-white/10">
             {me.username} (you)
-            {!micOn && <IconMicOff className="h-3 w-3" />}
-            {sharing && <IconMonitor className="h-3 w-3" />}
+            {!micOn && <IconMicOff className="h-3 w-3 text-bad" />}
+            {sharing && <IconMonitor className="h-3 w-3 text-ok" />}
           </span>
         </div>
         {peers.map(peerTile)}
       </div>
 
-      <div className="mt-3 flex items-center justify-center gap-2">
-        <button
-          onClick={toggleMic}
-          title={micOn ? "Mute microphone" : "Unmute microphone"}
-          aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
-          className={
-            "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-            (micOn
-              ? "bg-pop text-dim ring-1 ring-line hover:bg-white/[0.06] hover:text-bright"
-              : "bg-bad/15 text-bad ring-1 ring-bad/30 hover:bg-bad/25")
-          }
-        >
-          {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
-        </button>
-        <button
-          onClick={toggleVideo}
-          title={camOn ? "Turn camera off" : "Turn camera on"}
-          aria-label={camOn ? "Turn camera off" : "Turn camera on"}
-          className={
-            "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-            (camOn
-              ? "bg-line text-bright ring-1 ring-white/15 hover:bg-white/[0.1]"
-              : "bg-pop text-mute ring-1 ring-line hover:bg-white/[0.06] hover:text-dim")
-          }
-        >
-          {camOn ? <IconVideo className="h-5 w-5" /> : <IconVideoOff className="h-5 w-5" />}
-        </button>
-        <button
-          onClick={toggleScreen}
-          title={sharing ? "Stop screen share" : "Share screen"}
-          aria-label={sharing ? "Stop screen share" : "Share screen"}
-          className={
-            "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-            (sharing
-              ? "bg-ok/15 text-ok ring-1 ring-ok/30 hover:bg-ok/25"
-              : "bg-pop text-mute ring-1 ring-line hover:bg-white/[0.06] hover:text-dim")
-          }
-        >
-          <IconMonitor className="h-5 w-5" />
-        </button>
-        <button
-          onClick={onLeave}
-          title="Leave call"
-          aria-label="Leave call"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-bad text-deep transition-all duration-200 hover:opacity-85 active:scale-95"
-        >
-          <IconPhoneOff className="h-5 w-5" />
-        </button>
+      <div className="mt-3 flex justify-center">
+        <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-pop/90 p-1">
+          <button
+            onClick={toggleMic}
+            title={micOn ? "Mute microphone" : "Unmute microphone"}
+            aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
+            className={
+              "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+              (micOn
+                ? "text-dim hover:bg-white/[0.08] hover:text-bright"
+                : "bg-bad/15 text-bad hover:bg-bad/25")
+            }
+          >
+            {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
+          </button>
+          <button
+            onClick={toggleVideo}
+            title={camOn ? "Turn camera off" : "Turn camera on"}
+            aria-label={camOn ? "Turn camera off" : "Turn camera on"}
+            className={
+              "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+              (camOn
+                ? "bg-line text-bright hover:bg-white/[0.1]"
+                : "text-mute hover:bg-white/[0.06] hover:text-dim")
+            }
+          >
+            {camOn ? <IconVideo className="h-5 w-5" /> : <IconVideoOff className="h-5 w-5" />}
+          </button>
+          <button
+            onClick={toggleScreen}
+            title={sharing ? "Stop screen share" : "Share screen"}
+            aria-label={sharing ? "Stop screen share" : "Share screen"}
+            className={
+              "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+              (sharing
+                ? "bg-ok/15 text-ok hover:bg-ok/25"
+                : "text-mute hover:bg-white/[0.06] hover:text-dim")
+            }
+          >
+            <IconMonitor className="h-5 w-5" />
+          </button>
+          <button
+            onClick={onLeave}
+            title="Leave call"
+            aria-label="Leave call"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-bad text-deep transition-all duration-200 hover:opacity-85 active:scale-95"
+          >
+            <IconPhoneOff className="h-5 w-5" />
+          </button>
+        </div>
       </div>
       </div>
       {expanded && (
         // spotlight overlay: same MediaStream, muted — audio keeps playing from the panel
         <div
-          className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
+          className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-deep/90 p-6 backdrop-blur-sm"
           onClick={() => setExpanded(null)}
         >
           <div className="pop-in w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
@@ -403,14 +406,14 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
               playsInline
               muted
               ref={(el) => el && (el.srcObject = expanded.stream)}
-              className="max-h-[80vh] w-full rounded-xl bg-black object-contain shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
+              className="max-h-[80vh] w-full rounded-xl bg-deep object-contain shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
             />
             <div className="mt-2 flex items-center justify-between font-ui text-sm text-dim">
               <span>{expanded.label}</span>
               <button
                 onClick={() => setExpanded(null)}
                 aria-label="Close spotlight"
-                className="flex items-center gap-2 rounded-lg border border-line bg-pop px-3 py-1 text-xs transition hover:border-white/20 hover:text-bright"
+                className="flex h-8 items-center gap-2 rounded-lg border border-line bg-pop px-3 text-xs transition hover:border-white/20 hover:text-bright"
               >
                 <IconX className="h-3 w-3" />
                 Close (Esc)
