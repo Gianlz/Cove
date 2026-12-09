@@ -4,6 +4,11 @@ import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconResto
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
 // lower id is the "polite" peer and yields on offer collisions).
+//
+// The call UI is a tiny window manager, Hyprland-style: every participant
+// (and the control dock) is a floating window — drag it by the header,
+// resize it from the edges, click to stack it on top, double-click to
+// maximize. Nothing is tiled automatically once you've placed it.
 export default function CallPanel({ panelRef, me, iceServers, channel, peers, sendSignal, onLeave }) {
   const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, audioEl, videoEl}
   const micStream = useRef(null);
@@ -15,12 +20,15 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
   const [sharing, setSharing] = useState(false);
   const [videoPeers, setVideoPeers] = useState([]); // peer ids currently sending video
   const [screenPeers, setScreenPeers] = useState([]); // peer ids currently screen sharing
-  const [expanded, setExpanded] = useState(null); // spotlight: {id?, label, stream}
-  const [win, setWin] = useState(null); // spotlight window geometry; null = maximized
-  const winRef = useRef(null);
-  const lastWin = useRef(null);
   const [localVideo, setLocalVideo] = useState(null);
   const [err, setErr] = useState("");
+
+  // floating windows: key "me" | peer id -> {x, y, w, h, z, max}
+  const [tiles, setTiles] = useState({});
+  const [dockPos, setDockPos] = useState(null); // null = default bottom-left spot
+  const zTop = useRef(1);
+  const spawnCount = useRef(0);
+  const dockRef = useRef(null);
 
   const signal = (to, data) => sendSignal({ type: "call.signal", to, data });
 
@@ -96,25 +104,51 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peers, ready]);
 
-  // close the spotlight when its source video dies or the peer leaves the call
+  // every participant gets a floating window; new ones cascade in from the
+  // top-right, placed windows are never moved by the app
   useEffect(() => {
-    if (!expanded) return;
-    const live = expanded.stream.getVideoTracks().some((t) => t.readyState === "live");
-    const gone = expanded.id != null && !peers.some((p) => p.id === expanded.id);
-    if (!live || gone) setExpanded(null);
-  }, [expanded, peers, videoPeers]);
+    setTiles((t) => {
+      const want = ["me", ...peers.map((p) => String(p.id))];
+      const next = {};
+      let changed = false;
+      for (const k of want) {
+        if (t[k]) {
+          next[k] = t[k];
+          continue;
+        }
+        const i = spawnCount.current++;
+        next[k] = {
+          x: Math.max(16, window.innerWidth - 344 - (i % 5) * 24),
+          y: 24 + (i % 5) * 24,
+          w: 320,
+          h: 212,
+          z: ++zTop.current,
+          max: null,
+        };
+        changed = true;
+      }
+      if (Object.keys(next).length !== Object.keys(t).length) changed = true; // someone left
+      return changed ? next : t;
+    });
+  }, [peers]);
 
+  // keep maximized windows fitted when the viewport itself changes
   useEffect(() => {
-    if (!expanded) return;
-    const onKey = (e) => e.key === "Escape" && setExpanded(null);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [expanded]);
-
-  // a fresh spotlight always opens maximized
-  useEffect(() => {
-    setWin(null);
-  }, [expanded]);
+    const onResize = () =>
+      setTiles((t) => {
+        let changed = false;
+        const next = { ...t };
+        for (const k of Object.keys(next)) {
+          if (next[k].max) {
+            next[k] = { ...next[k], w: window.innerWidth - 32, h: window.innerHeight - 32 };
+            changed = true;
+          }
+        }
+        return changed ? next : t;
+      });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   // acquire the mic on mount; release everything on unmount
   useEffect(() => {
@@ -250,35 +284,56 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     setSharing(false);
   }
 
-  // drag/resize the spotlight window; the first move materializes its geometry
-  // from the live rect, so it works the same whether maximized or already sized
-  function beginGesture(e, mode) {
-    if (e.button !== 0 || !winRef.current) return;
+  // ── floating window gestures ─────────────────────────────────────
+  const bringToFront = (key) =>
+    setTiles((t) => {
+      const g = t[key];
+      if (!g || g.z === zTop.current) return t;
+      return { ...t, [key]: { ...g, z: ++zTop.current } };
+    });
+
+  // drag/resize a tile; a maximized window restores itself first, then follows
+  // the cursor from its restored geometry
+  function beginTileGesture(e, key, mode) {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const start = winRef.current.getBoundingClientRect();
+    const cur = tiles[key];
+    if (!cur) return;
+    let start = cur;
+    if (cur.max) {
+      start = { ...cur, ...cur.max, max: null };
+      setTiles((t) => ({ ...t, [key]: start }));
+    }
     const sx = e.clientX;
     const sy = e.clientY;
     const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
     const move = (ev) => {
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
-      if (mode === "move") {
-        // keep 80px on screen so the window can always be grabbed back
-        setWin({
-          w: start.width,
-          h: start.height,
-          x: clamp(start.left + dx, 80 - start.width, window.innerWidth - 80),
-          y: clamp(start.top + dy, 0, window.innerHeight - 40),
-        });
-      } else {
-        setWin({
-          x: start.left,
-          y: start.top,
-          w: mode === "e" || mode === "se" ? clamp(start.width + dx, 320, window.innerWidth - start.left) : start.width,
-          h: mode === "s" || mode === "se" ? clamp(start.height + dy, 200, window.innerHeight - start.top) : start.height,
-        });
-      }
+      setTiles((t) => {
+        const g = t[key];
+        if (!g) return t;
+        if (mode === "move") {
+          // keep 80px on screen so a window can always be grabbed back
+          return {
+            ...t,
+            [key]: {
+              ...g,
+              x: clamp(start.x + dx, 80 - start.w, window.innerWidth - 80),
+              y: clamp(start.y + dy, 0, window.innerHeight - 40),
+            },
+          };
+        }
+        return {
+          ...t,
+          [key]: {
+            ...g,
+            w: mode === "e" || mode === "se" ? clamp(start.w + dx, 240, window.innerWidth - start.x) : start.w,
+            h: mode === "s" || mode === "se" ? clamp(start.h + dy, 180, window.innerHeight - start.y) : start.h,
+          },
+        };
+      });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -288,216 +343,213 @@ export default function CallPanel({ panelRef, me, iceServers, channel, peers, se
     window.addEventListener("pointerup", up);
   }
 
-  function toggleMax() {
-    if (win) {
-      lastWin.current = win;
-      setWin(null);
-    } else if (lastWin.current) {
-      setWin(lastWin.current);
-    } else {
-      const w = Math.min(960, window.innerWidth - 64);
-      const h = Math.round((w * 9) / 16);
-      setWin({ x: Math.round((window.innerWidth - w) / 2), y: Math.round((window.innerHeight - h) / 2), w, h });
-    }
+  function toggleTileMax(key) {
+    setTiles((t) => {
+      const g = t[key];
+      if (!g) return t;
+      if (g.max) {
+        return { ...t, [key]: { ...g, ...g.max, max: null, z: ++zTop.current } };
+      }
+      return {
+        ...t,
+        [key]: {
+          ...g,
+          max: { x: g.x, y: g.y, w: g.w, h: g.h },
+          x: 16,
+          y: 16,
+          w: window.innerWidth - 32,
+          h: window.innerHeight - 32,
+          z: ++zTop.current,
+        },
+      };
+    });
   }
 
-  const peerTile = (p) => {
-    const hasVideo = videoPeers.includes(p.id);
+  // the control dock is draggable too; null position = default bottom-left
+  function beginDockGesture(e) {
+    if (e.button !== 0 || !dockRef.current) return;
+    e.preventDefault();
+    const start = dockRef.current.getBoundingClientRect();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+    const move = (ev) =>
+      setDockPos({
+        x: clamp(start.left + ev.clientX - sx, 80 - start.width, window.innerWidth - 80),
+        y: clamp(start.top + ev.clientY - sy, 0, window.innerHeight - 48),
+      });
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  const tileBody = (key, g) => {
+    const isMe = key === "me";
+    const p = isMe ? null : peers.find((x) => String(x.id) === key);
+    if (!p && !isMe) return null; // peer left; the tiles effect drops the window shortly
+    const entry = isMe ? null : pcs.current.get(p.id);
+    const screen = isMe ? sharing : screenPeers.includes(p.id);
+    const hasVideo = isMe ? (camOn || sharing) && !!localVideo : videoPeers.includes(p.id);
+    const name = isMe ? me.username : p.username;
     return (
       <div
-        key={p.id}
-        onClick={
-          hasVideo
-            ? () => setExpanded({ id: p.id, label: p.username, stream: pcs.current.get(p.id)?.stream })
-            : undefined
-        }
-        title={hasVideo ? "Click to expand" : undefined}
-        className={"relative aspect-video overflow-hidden rounded-lg bg-deep ring-1 ring-white/[0.08]" + (hasVideo ? " cursor-pointer transition hover:ring-white/20" : "")}
+        key={key}
+        onPointerDownCapture={() => bringToFront(key)}
+        className="pop-in pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
+        style={{ left: g.x, top: g.y, width: g.w, height: g.h, zIndex: g.z }}
       >
-        {hasVideo ? (
+        <div
+          onPointerDown={(e) => beginTileGesture(e, key, "move")}
+          onDoubleClick={toggleTileMax}
+          title="Drag to move · double-click to maximize"
+          className="flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-2 active:cursor-grabbing"
+        >
+          <span className={"h-2 w-2 shrink-0 rounded-full " + (isMe && !ready ? "bg-warn" : "bg-ok")} />
+          <span className="truncate font-ui text-xs font-semibold text-bright">{name}</span>
+          {isMe && !micOn && <IconMicOff className="h-3 w-3 shrink-0 text-bad" />}
+          {screen && <IconMonitor className="h-3 w-3 shrink-0 text-ok" />}
+          <div className="flex-1" />
+          <button
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => toggleTileMax(key)}
+            title={g.max ? "Restore size" : "Maximize"}
+            aria-label={g.max ? "Restore size" : "Maximize"}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
+          >
+            {g.max ? <IconRestore className="h-4 w-4" /> : <IconMaximize className="h-4 w-4" />}
+          </button>
+        </div>
+        <div className="relative min-h-0 flex-1 bg-deep">
           <video
             autoPlay
             playsInline
+            muted={isMe}
+            onDoubleClick={toggleTileMax}
             ref={(el) => {
-              const entry = pcs.current.get(p.id);
-              if (entry) {
+              if (!el) return;
+              if (isMe) {
+                if (localVideo && el.srcObject !== localVideo) el.srcObject = localVideo;
+              } else if (entry) {
                 entry.videoEl = el;
-                if (el && entry.stream.getTracks().length) el.srcObject = entry.stream;
+                if (entry.stream.getTracks().length) el.srcObject = entry.stream;
               }
             }}
-            className={"h-full w-full " + (screenPeers.includes(p.id) ? "object-contain" : "object-cover")}
+            className={
+              "absolute inset-0 h-full w-full " +
+              (screen ? "object-contain" : isMe ? "object-cover -scale-x-100" : "object-cover")
+            }
           />
-        ) : (
-          <div className="flex h-full items-center justify-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-line font-ui text-lg font-bold text-dim">
-              {p.username[0].toUpperCase()}
-            </span>
+          {!hasVideo && (
+            <div className="absolute inset-0 flex items-center justify-center bg-deep">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-line font-ui text-lg font-bold text-dim">
+                {name[0].toUpperCase()}
+              </span>
+            </div>
+          )}
+          {/* resize zones: right edge, bottom edge, corner (with a subtle grip) */}
+          <div onPointerDown={(e) => beginTileGesture(e, key, "e")} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize touch-none" />
+          <div onPointerDown={(e) => beginTileGesture(e, key, "s")} className="absolute inset-x-0 bottom-0 z-10 h-2 cursor-ns-resize touch-none" />
+          <div onPointerDown={(e) => beginTileGesture(e, key, "se")} className="absolute bottom-0 right-0 z-20 flex h-4 w-4 cursor-nwse-resize touch-none items-end justify-end">
+            <span aria-hidden="true" className="m-1 h-2 w-2 border-b border-r border-white/25" />
           </div>
-        )}
-        <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-deep/85 px-2 py-0.5 font-ui text-xs text-dim ring-1 ring-white/10">
-          {p.username}
-        </span>
-        {screenPeers.includes(p.id) && (
-          <span className="absolute right-1 top-1 flex items-center gap-1 rounded-sm bg-ok/15 px-2 py-0.5 font-ui text-xs text-ok ring-1 ring-ok/25">
-            <IconMonitor className="h-3 w-3" />
-            sharing
-          </span>
-        )}
+        </div>
       </div>
     );
   };
 
   return (
     <>
-      <div className="fade-in fixed bottom-4 left-64 z-40 w-80 rounded-xl border border-line bg-card/95 p-3 shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md">
-      <div className="mb-3 flex items-center gap-2">
-        <span className={"h-2 w-2 shrink-0 rounded-full " + (ready ? "pulse-soft bg-ok" : "bg-warn")} />
-        <span className="truncate font-ui text-xs font-semibold uppercase tracking-widest text-bright">
-          {channel.kind === "dm" ? "DM call" : "#" + channel.name}
-        </span>
-        <div className="flex-1" />
-        <span className="shrink-0 font-ui text-xs text-mute">{peers.length + 1} total</span>
+      {/* floating participant windows — the dock (z-40) and image preview
+          (z-50) always stay reachable above them */}
+      <div className="pointer-events-none fixed inset-0 z-30">
+        {Object.entries(tiles).map(([key, g]) => tileBody(key, g))}
       </div>
 
-      {err && (
-        <div className="mb-3 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad" role="alert">
-          {err}
-        </div>
-      )}
-      {!ready && !err && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-warn/20 bg-warn/10 px-3 py-2 font-ui text-xs text-warn">
-          <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
-          waiting for microphone…
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-2">
+      <div
+        ref={dockRef}
+        className="fade-in fixed bottom-4 left-64 z-40 w-80 rounded-xl border border-line bg-card/95 p-3 shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md"
+        style={dockPos ? { left: dockPos.x, top: dockPos.y, bottom: "auto" } : undefined}
+      >
         <div
-          onClick={(camOn || sharing) && localVideo ? () => setExpanded({ label: me.username + " (you)", stream: localVideo }) : undefined}
-          title={(camOn || sharing) && localVideo ? "Click to expand" : undefined}
-          className={"relative aspect-video overflow-hidden rounded-lg bg-deep ring-1 ring-white/[0.08]" + ((camOn || sharing) && localVideo ? " cursor-pointer transition hover:ring-white/20" : "")}
+          onPointerDown={beginDockGesture}
+          title="Drag to move the dock"
+          className="mb-3 flex cursor-grab touch-none select-none items-center gap-2 active:cursor-grabbing"
         >
-          {(camOn || sharing) && localVideo ? (
-            <video
-              autoPlay
-              playsInline
-              muted
-              ref={(el) => el && (el.srcObject = localVideo)}
-              className={"h-full w-full object-cover" + (sharing ? "" : " -scale-x-100")}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-line font-ui text-lg font-bold text-dim">
-                {me.username[0].toUpperCase()}
-              </span>
-            </div>
-          )}
-          <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-deep/85 px-2 py-0.5 font-ui text-xs text-dim ring-1 ring-white/10">
-            {me.username} (you)
-            {!micOn && <IconMicOff className="h-3 w-3 text-bad" />}
-            {sharing && <IconMonitor className="h-3 w-3 text-ok" />}
+          <span className={"h-2 w-2 shrink-0 rounded-full " + (ready ? "pulse-soft bg-ok" : "bg-warn")} />
+          <span className="truncate font-ui text-xs font-semibold uppercase tracking-widest text-bright">
+            {channel.kind === "dm" ? "DM call" : "#" + channel.name}
           </span>
+          <div className="flex-1" />
+          <span className="shrink-0 font-ui text-xs text-mute">{peers.length + 1} total</span>
         </div>
-        {peers.map(peerTile)}
-      </div>
 
-      <div className="mt-3 flex justify-center">
-        <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-pop/90 p-1">
-          <button
-            onClick={toggleMic}
-            title={micOn ? "Mute microphone" : "Unmute microphone"}
-            aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
-            className={
-              "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-              (micOn
-                ? "text-dim hover:bg-white/[0.08] hover:text-bright"
-                : "bg-bad/15 text-bad hover:bg-bad/25")
-            }
-          >
-            {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
-          </button>
-          <button
-            onClick={toggleVideo}
-            title={camOn ? "Turn camera off" : "Turn camera on"}
-            aria-label={camOn ? "Turn camera off" : "Turn camera on"}
-            className={
-              "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-              (camOn
-                ? "bg-line text-bright hover:bg-white/[0.1]"
-                : "text-mute hover:bg-white/[0.06] hover:text-dim")
-            }
-          >
-            {camOn ? <IconVideo className="h-5 w-5" /> : <IconVideoOff className="h-5 w-5" />}
-          </button>
-          <button
-            onClick={toggleScreen}
-            title={sharing ? "Stop screen share" : "Share screen"}
-            aria-label={sharing ? "Stop screen share" : "Share screen"}
-            className={
-              "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-              (sharing
-                ? "bg-ok/15 text-ok hover:bg-ok/25"
-                : "text-mute hover:bg-white/[0.06] hover:text-dim")
-            }
-          >
-            <IconMonitor className="h-5 w-5" />
-          </button>
-          <button
-            onClick={onLeave}
-            title="Leave call"
-            aria-label="Leave call"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-bad text-deep transition-all duration-200 hover:opacity-85 active:scale-95"
-          >
-            <IconPhoneOff className="h-5 w-5" />
-          </button>
-        </div>
-      </div>
-      </div>
-      {expanded && (
-        // spotlight: same MediaStream, muted — audio keeps playing from the panel
-        <div className="fade-in fixed inset-0 z-50 bg-deep/90 backdrop-blur-sm" onClick={() => setExpanded(null)}>
-          <div
-            ref={winRef}
-            className="pop-in absolute flex flex-col overflow-hidden rounded-xl bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
-            style={win ? { left: win.x, top: win.y, width: win.w, height: win.h } : { left: 16, top: 16, right: 16, bottom: 16 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              onPointerDown={(e) => beginGesture(e, "move")}
-              className="flex h-10 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-3 active:cursor-grabbing"
+        {err && (
+          <div className="mb-3 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad" role="alert">
+            {err}
+          </div>
+        )}
+        {!ready && !err && (
+          <div className="mb-3 flex items-center gap-2 rounded-lg border border-warn/20 bg-warn/10 px-3 py-2 font-ui text-xs text-warn">
+            <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
+            waiting for microphone…
+          </div>
+        )}
+
+        <div className="flex justify-center">
+          <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-pop/90 p-1">
+            <button
+              onClick={toggleMic}
+              title={micOn ? "Mute microphone" : "Unmute microphone"}
+              aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
+              className={
+                "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+                (micOn
+                  ? "text-dim hover:bg-white/[0.08] hover:text-bright"
+                  : "bg-bad/15 text-bad hover:bg-bad/25")
+              }
             >
-              <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-ok" />
-              <span className="truncate font-ui text-xs font-semibold uppercase tracking-widest text-bright">{expanded.label}</span>
-              <div className="flex-1" />
-              <button
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={toggleMax}
-                title={win ? "Restore size" : "Maximize"}
-                aria-label={win ? "Restore size" : "Maximize"}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
-              >
-                {win ? <IconRestore className="h-4 w-4" /> : <IconMaximize className="h-4 w-4" />}
-              </button>
-            </div>
-            <div className="relative min-h-0 flex-1 bg-deep">
-              <video
-                autoPlay
-                playsInline
-                muted
-                onDoubleClick={toggleMax}
-                ref={(el) => el && (el.srcObject = expanded.stream)}
-                className="h-full w-full object-contain"
-              />
-              {/* resize zones: right edge, bottom edge, corner (with a subtle grip) */}
-              <div onPointerDown={(e) => beginGesture(e, "e")} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize touch-none" />
-              <div onPointerDown={(e) => beginGesture(e, "s")} className="absolute inset-x-0 bottom-0 z-10 h-2 cursor-ns-resize touch-none" />
-              <div onPointerDown={(e) => beginGesture(e, "se")} className="absolute bottom-0 right-0 z-20 flex h-4 w-4 cursor-nwse-resize touch-none items-end justify-end">
-                <span aria-hidden="true" className="m-1 h-2 w-2 border-b border-r border-white/25" />
-              </div>
-            </div>
+              {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
+            </button>
+            <button
+              onClick={toggleVideo}
+              title={camOn ? "Turn camera off" : "Turn camera on"}
+              aria-label={camOn ? "Turn camera off" : "Turn camera on"}
+              className={
+                "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+                (camOn
+                  ? "bg-line text-bright hover:bg-white/[0.1]"
+                  : "text-mute hover:bg-white/[0.06] hover:text-dim")
+              }
+            >
+              {camOn ? <IconVideo className="h-5 w-5" /> : <IconVideoOff className="h-5 w-5" />}
+            </button>
+            <button
+              onClick={toggleScreen}
+              title={sharing ? "Stop screen share" : "Share screen"}
+              aria-label={sharing ? "Stop screen share" : "Share screen"}
+              className={
+                "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+                (sharing
+                  ? "bg-ok/15 text-ok hover:bg-ok/25"
+                  : "text-mute hover:bg-white/[0.06] hover:text-dim")
+              }
+            >
+              <IconMonitor className="h-5 w-5" />
+            </button>
+            <button
+              onClick={onLeave}
+              title="Leave call"
+              aria-label="Leave call"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-bad text-deep transition-all duration-200 hover:opacity-85 active:scale-95"
+            >
+              <IconPhoneOff className="h-5 w-5" />
+            </button>
           </div>
         </div>
-      )}
+      </div>
     </>
   );
 }
