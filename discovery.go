@@ -93,7 +93,7 @@ func (n *Node) scanTailnet() ([]Friend, error) {
 	if err != nil {
 		return nil, err
 	}
-	var added []Friend
+	added := []Friend{}
 	for _, p := range peers {
 		addr := p.DNSName + ":" + discoverPort
 		c, hello, err := n.peers.dialOnce(addr, "")

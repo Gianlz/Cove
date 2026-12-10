@@ -217,3 +217,22 @@ func TestBlobsDirCreated(t *testing.T) {
 	}
 	db.Close()
 }
+
+func TestEmptyListsAreNeverNil(t *testing.T) {
+	// A nil slice marshals to JSON `null`, which crashes the frontend
+	// (friends.length on a fresh account rendered a gray screen). Every
+	// list query must return an empty slice, not nil, when it has no rows.
+	db := testDB(t)
+	if frs, err := db.listFriends(); err != nil || frs == nil {
+		t.Errorf("listFriends: %v %v", frs, err)
+	}
+	if chs, err := db.listChannels(); err != nil || chs == nil {
+		t.Errorf("listChannels: %v %v", chs, err)
+	}
+	if msgs, err := db.listMessages("c1", "", 50); err != nil || msgs == nil {
+		t.Errorf("listMessages: %v %v", msgs, err)
+	}
+	if after, err := db.messagesAfter("", 50); err != nil || after == nil {
+		t.Errorf("messagesAfter: %v %v", after, err)
+	}
+}

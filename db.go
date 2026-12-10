@@ -156,7 +156,7 @@ func (d *DB) listFriends() ([]Friend, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Friend
+	out := []Friend{}
 	for rows.Next() {
 		var f Friend
 		var online int
@@ -238,7 +238,7 @@ func (d *DB) listChannels() ([]Channel, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Channel
+	out := []Channel{}
 	for rows.Next() {
 		var c Channel
 		if err := rows.Scan(&c.ID, &c.Name, &c.Kind); err != nil {
@@ -325,7 +325,7 @@ func (d *DB) messagesAfter(afterID string, limit int) ([]Message, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Message
+	out := []Message{}
 	for rows.Next() {
 		m, err := scanMessage(rows)
 		if err != nil {
@@ -351,7 +351,7 @@ func (d *DB) listMessages(channelID, beforeID string, limit int) ([]Message, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Message
+	out := []Message{}
 	for rows.Next() {
 		m, err := scanMessage(rows)
 		if err != nil {
