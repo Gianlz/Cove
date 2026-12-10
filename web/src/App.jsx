@@ -181,8 +181,8 @@ export default function App() {
   const openChannel = useCallback((ch) => setActive(ch), []);
 
   // Load history the first time a channel becomes active (covers the
-  // initial channel picked at startup too). The node orders newest-first,
-  // so reverse for display.
+  // initial channel picked at startup too). The node returns history
+  // oldest-first (chronological), same order as the live WS append.
   const loadedRef = useRef(new Set());
   useEffect(() => {
     if (!active || loadedRef.current.has(active.id)) return;
@@ -190,7 +190,7 @@ export default function App() {
     api(`/api/channels/${active.id}/messages?limit=100`)
       .then((msgs) =>
         setMessages((prev) =>
-          active.id in prev ? prev : { ...prev, [active.id]: (msgs || []).reverse() }
+          active.id in prev ? prev : { ...prev, [active.id]: msgs || [] }
         )
       )
       .catch(() => loadedRef.current.delete(active.id)); // allow retry on re-click
