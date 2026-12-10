@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { level, micConstraints } from "../audio";
-import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff } from "./icons";
+import { loadVolumes, saveVolumes } from "../settings";
+import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff, IconVolume, IconVolumeOff } from "./icons";
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
@@ -24,6 +25,12 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   const [screenPeers, setScreenPeers] = useState([]); // peer ids currently screen sharing
   const [localVideo, setLocalVideo] = useState(null);
   const [err, setErr] = useState("");
+  // per-peer playback volume (peer id -> 0..2), persisted across calls
+  const [volumes, setVolumes] = useState(loadVolumes);
+  const volumesRef = useRef(volumes);
+  volumesRef.current = volumes;
+  const [volOpen, setVolOpen] = useState(null); // peer id whose popover is open
+  const [volAnchor, setVolAnchor] = useState(null); // {right, bottom} in viewport coords
 
   // floating windows: key "me" | peer id -> {x, y, w, h, z, max}
   const [tiles, setTiles] = useState({});
@@ -51,15 +58,43 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     return { src, an, buf: new Uint8Array(an.fftSize) };
   }
 
+  // Route a remote tile's <video> element audio through the shared AudioContext
+  // so a per-peer GainNode can shape it (0–200%). The talking analyser taps
+  // the raw stream upstream, so the ring keeps working at any volume. Both
+  // ontrack and the video ref can fire first — wire whichever comes second,
+  // never twice (createMediaElementSource throws on a second call).
+  function wirePlayback(entry) {
+    if (!entry.videoEl || entry.wired || !audioCtx.current) return;
+    entry.wired = true;
+    const src = audioCtx.current.createMediaElementSource(entry.videoEl);
+    entry.gain = audioCtx.current.createGain();
+    entry.gain.gain.value = volumesRef.current[entry.id] ?? 1;
+    src.connect(entry.gain);
+    entry.gain.connect(audioCtx.current.destination);
+  }
+
+  function setPeerVolume(pid, v) {
+    setVolumes((s) => {
+      const next = { ...s, [pid]: v };
+      saveVolumes(next);
+      return next;
+    });
+    const g = pcs.current.get(pid)?.gain;
+    if (g && audioCtx.current) g.gain.setTargetAtTime(v, audioCtx.current.currentTime, 0.03); // ramp: no zipper noise while dragging
+  }
+
   function createPeer(p) {
     const pc = new RTCPeerConnection();
     const entry = {
+      id: p.id,
       pc,
       polite: me.id < p.id,
       makingOffer: false,
       stream: new MediaStream(),
       analyser: null,
       videoEl: null,
+      gain: null,
+      wired: false,
     };
     pcs.current.set(p.id, entry);
 
@@ -95,11 +130,13 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
         e.track.onended = () => setVideoPeers((v) => v.filter((id) => id !== p.id));
       }
       if (entry.videoEl) entry.videoEl.srcObject = entry.stream;
+      wirePlayback(entry);
     };
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed") {
         pc.close();
+        entry.gain?.disconnect();
         pcs.current.delete(p.id);
       }
     };
@@ -112,7 +149,9 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       if (!peers.some((p) => p.id === id)) {
         entry.pc.close();
         entry.analyser?.src.disconnect();
+        entry.gain?.disconnect();
         delete speakState.current[id];
+        if (volOpen === id) setVolOpen(null);
         pcs.current.delete(id);
       }
     }
@@ -470,6 +509,22 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
           {isMe && !micOn && <IconMicOff className="h-3 w-3 shrink-0 text-bad" />}
           {screen && <IconMonitor className="h-3 w-3 shrink-0 text-ok" />}
           <div className="flex-1" />
+          {!isMe && (
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                if (volOpen === p.id) return setVolOpen(null);
+                const r = e.currentTarget.getBoundingClientRect();
+                setVolAnchor({ right: r.right, bottom: r.bottom });
+                setVolOpen(p.id);
+              }}
+              title="Participant volume"
+              aria-label={`Volume for ${name}`}
+              className={"flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/[0.06] " + ((volumes[p.id] ?? 1) === 0 ? "text-bad" : "text-mute hover:text-bright")}
+            >
+              {(volumes[p.id] ?? 1) === 0 ? <IconVolumeOff className="h-4 w-4" /> : <IconVolume className="h-4 w-4" />}
+            </button>
+          )}
           <button
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => toggleTileMax(key)}
@@ -493,6 +548,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               } else if (entry) {
                 entry.videoEl = el;
                 if (entry.stream.getTracks().length) el.srcObject = entry.stream;
+                wirePlayback(entry);
               }
             }}
             className={
@@ -525,6 +581,32 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       <div className="pointer-events-none fixed inset-0 z-30">
         {Object.entries(tiles).map(([key, g]) => tileBody(key, g))}
       </div>
+
+      {/* per-peer volume popover: anchored under the tile's speaker button,
+          closed by clicking anywhere else */}
+      {volOpen && volAnchor && peers.some((p) => p.id === volOpen) && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setVolOpen(null)} />
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pop-in fixed z-50 flex w-52 items-center gap-2 rounded-xl border border-line bg-pop/95 px-3 py-2 shadow-[0_18px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+            style={{ top: volAnchor.bottom + 4, left: Math.max(8, volAnchor.right - 208) }}
+          >
+            <IconVolume className="h-4 w-4 shrink-0 text-mute" />
+            <input
+              type="range"
+              min="0"
+              max="2"
+              step="0.05"
+              value={volumes[volOpen] ?? 1}
+              onChange={(e) => setPeerVolume(volOpen, Number(e.target.value))}
+              aria-label="Participant volume"
+              className="w-28 accent-ok"
+            />
+            <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">{Math.round((volumes[volOpen] ?? 1) * 100)}%</span>
+          </div>
+        </>
+      )}
 
       <div
         ref={dockRef}

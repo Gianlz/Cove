@@ -25,3 +25,23 @@ export function saveSettings(s) {
     // private mode etc. — settings just won't persist
   }
 }
+
+// Per-peer call volume (peer id -> 0..2, 1 = 100%). Its own key so the
+// settings object stays a fixed shape.
+const VOL_KEY = "cove.volumes.v1";
+
+export function loadVolumes() {
+  try {
+    return JSON.parse(localStorage.getItem(VOL_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function saveVolumes(v) {
+  try {
+    localStorage.setItem(VOL_KEY, JSON.stringify(v));
+  } catch {
+    // private mode etc. — volumes just won't persist
+  }
+}
