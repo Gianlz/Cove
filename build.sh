@@ -13,5 +13,10 @@ else
 fi
 
 ( cd web && npm install && npm run build )
-go build -o cove .
-echo "built ./cove — run it, then open the URL it prints (includes your UI key)"
+if [ "$1" = "windows" ]; then
+  GOOS=windows GOARCH=amd64 go build -o cove.exe .
+  echo "built ./cove.exe — send it to your Windows friend; they run it and open the URL it prints"
+else
+  go build -o cove .
+  echo "built ./cove — run it, then open the URL it prints (includes your UI key)"
+fi
