@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"sync"
 )
@@ -17,8 +18,11 @@ type Node struct {
 	userName string
 	uiKey    string // local UI token, printed in the startup log
 
-	mu    sync.Mutex
-	calls map[string]map[string]bool // channelID -> userID -> in call
+	identityMu sync.RWMutex
+	mu         sync.Mutex
+	calls      map[string]map[string]Friend
+	callOwner  *UIClient
+	callRoom   string
 }
 
 func newNode(db *DB, blobsDir, announce string) *Node {
@@ -28,7 +32,7 @@ func newNode(db *DB, blobsDir, announce string) *Node {
 		announce: announce,
 		userID:   db.metaGet("user_id"),
 		userName: db.metaGet("user_name"),
-		calls:    map[string]map[string]bool{},
+		calls:    map[string]map[string]Friend{},
 	}
 	n.hub = newHub(n)
 	n.peers = newPeerMgr(n)
@@ -38,59 +42,102 @@ func newNode(db *DB, blobsDir, announce string) *Node {
 // setIdentityName stores the username picked during onboarding (first run
 // generates the user id; the name can be updated later).
 func (n *Node) setIdentityName(name string) error {
-	if n.userID == "" {
-		n.userID = newID()
-		if err := n.db.metaSet("user_id", n.userID); err != nil {
-			return err
-		}
+	n.identityMu.Lock()
+	defer n.identityMu.Unlock()
+	id := n.userID
+	if id == "" {
+		id = newID()
 	}
-	n.userName = name
-	return n.db.metaSet("user_name", name)
+	if _, err := n.db.Exec(`INSERT INTO meta(key, value) VALUES('user_id', ?), ('user_name', ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, id, name); err != nil {
+		return err
+	}
+	n.userID, n.userName = id, name
+	return nil
+}
+
+func (n *Node) identity() MeUser {
+	n.identityMu.RLock()
+	defer n.identityMu.RUnlock()
+	return MeUser{ID: n.userID, Name: n.userName}
 }
 
 // ---- messages ----
 
-// deliverMessage handles one message arriving from a peer connection: dedupe,
-// DM-pair filtering, cursor advance, UI notify, relay. sourcePeer is the peer
-// id the message arrived on ("" for locally created messages). Returns true if
-// the message was newly inserted.
-func (n *Node) deliverMessage(m Message, sourcePeer string) bool {
-	// DM messages for pairs that don't include me are discarded — but the
-	// cursor still advances so backfill doesn't rescan them forever.
-	if a, b, ok := dmPair(m.ChannelID); ok && a != n.userID && b != n.userID {
-		if sourcePeer != "" && m.ID > n.db.getCursor(sourcePeer) {
-			n.db.setCursor(sourcePeer, m.ID)
-		}
-		return false
+// deliverMessage stores one message and announces it if it is new.
+func (n *Node) deliverMessage(m Message, sourcePeer string) error {
+	if !channelForUser(m.ChannelID, n.identity().ID) {
+		return nil
 	}
 
 	inserted, err := n.db.insertMessage(m)
 	if err != nil {
 		log.Printf("store message %s: %v", m.ID, err)
-		return false
-	}
-	if sourcePeer != "" && m.ID > n.db.getCursor(sourcePeer) {
-		n.db.setCursor(sourcePeer, m.ID)
+		return err
 	}
 	if !inserted {
-		return false
+		return nil
 	}
 
 	// Lazily materialize DM channel rows we learned about only via messages
 	// (name comes from the friends table; cosmetic anyway).
 	if _, _, ok := dmPair(m.ChannelID); ok {
 		if ch, _ := n.db.channelByID(m.ChannelID); ch == nil {
-			n.db.insertChannel(n.dmChannelFor(m.ChannelID))
+			n.acceptChannel(n.dmChannelFor(m.ChannelID))
 		}
 	}
 
 	n.hub.broadcastUI(map[string]any{"type": "message", "message": m})
-	if inserted {
-		// relay-on-insert: peers that didn't send it (and aren't the source)
-		// get it live; duplicates elsewhere are absorbed by INSERT OR IGNORE.
-		n.peers.gossipMsg(m, sourcePeer)
+	n.peers.gossipMsg(m, sourcePeer)
+	return nil
+}
+
+// channelForUser reports whether userID can see activity in the channel.
+func channelForUser(chID, userID string) bool {
+	a, b, dm := dmPair(chID)
+	return !dm || userID == a || userID == b
+}
+
+func (n *Node) channelView(ch Channel) (channelOut, bool) {
+	out := channelOut{Channel: ch}
+	a, b, dm := dmPair(ch.ID)
+	if !dm {
+		return out, ch.Kind == "text"
 	}
-	return true
+	userID := n.identity().ID
+	if !channelForUser(ch.ID, userID) {
+		return out, false
+	}
+	other := a
+	if a == userID {
+		other = b
+	}
+	out.Kind = "dm"
+	out.Peer, _ = n.db.friendByID(other)
+	if out.Peer != nil {
+		out.Name = out.Peer.Name
+	} else {
+		out.Peer = &Friend{ID: other, Name: ch.Name}
+	}
+	return out, true
+}
+
+func (n *Node) acceptChannel(ch Channel) bool {
+	view, visible := n.channelView(ch)
+	if !visible {
+		return false
+	}
+	if view.Kind == "dm" {
+		ch = n.dmChannelFor(ch.ID)
+	}
+	inserted, err := n.db.storeChannel(ch)
+	if err != nil {
+		log.Printf("store channel %s: %v", ch.ID, err)
+	}
+	if inserted {
+		n.hub.broadcastUI(map[string]any{"type": "channel.new", "channel": view})
+	}
+	return inserted
 }
 
 // dmChannelFor builds the DM channel row for a pair-derived id, naming it
@@ -98,7 +145,7 @@ func (n *Node) deliverMessage(m Message, sourcePeer string) bool {
 func (n *Node) dmChannelFor(chID string) Channel {
 	a, b, _ := dmPair(chID)
 	other := a
-	if other == n.userID {
+	if other == n.identity().ID {
 		other = b
 	}
 	name := "direct message"
@@ -121,102 +168,121 @@ func (n *Node) createChannelRow(name string) (Channel, error) {
 }
 
 // openDM derives (or creates) the DM channel with a friend and gossips it.
-func (n *Node) openDM(friendID string) (Channel, error) {
+func (n *Node) openDM(friendID string) (channelOut, error) {
 	f, err := n.db.friendByID(friendID)
 	if err != nil || f == nil {
-		return Channel{}, ErrNotFound
+		return channelOut{}, ErrNotFound
 	}
-	ch, err := n.db.getOrCreateDM(n.userID, n.userName, f.ID, f.Name)
+	user := n.identity()
+	ch, err := n.db.getOrCreateDM(user.ID, user.Name, f.ID, f.Name)
 	if err != nil {
-		return Channel{}, err
+		return channelOut{}, err
 	}
-	n.hub.broadcastUI(map[string]any{"type": "channel.new", "channel": ch})
+	view := channelOut{Channel: ch, Peer: f}
+	n.hub.broadcastUI(map[string]any{"type": "channel.new", "channel": view})
 	// gossip even when the row already existed: it nudges the peer's other
 	// tabs; insertChannel dedupes on their side
 	n.peers.gossipChannel(ch)
-	return ch, nil
+	return view, nil
 }
 
 // ---- calls (roster is gossiped; media is UI-to-UI WebRTC) ----
 
-func (n *Node) joinCall(chID string) []Friend {
+func (n *Node) sendCallRosters(c *UIClient) {
 	n.mu.Lock()
-	if n.calls[chID] == nil {
-		n.calls[chID] = map[string]bool{}
-	}
-	n.calls[chID][n.userID] = true
-	roster := make([]Friend, 0, len(n.calls[chID]))
-	for uid := range n.calls[chID] {
-		if uid == n.userID {
-			continue
-		}
-		if f, err := n.db.friendByID(uid); err == nil && f != nil {
-			roster = append(roster, *f)
-		}
-	}
-	n.mu.Unlock()
-	n.peers.gossipCall(chID, "join")
-	return roster
+	defer n.mu.Unlock()
+	n.hub.add(c)
+	c.sendEvent(map[string]any{"type": "call.rosters", "rooms": n.calls})
 }
 
-func (n *Node) leaveCall(chID string) {
+func (n *Node) joinCall(c *UIClient, chID string) {
 	n.mu.Lock()
-	if n.calls[chID] == nil {
+	if n.callOwner != nil {
+		n.mu.Unlock()
+		c.sendEvent(map[string]any{"type": "error", "message": "leave your current call before joining another"})
+		return
+	}
+	n.callOwner, n.callRoom = c, chID
+	roster := make([]Friend, 0, len(n.calls[chID]))
+	for _, f := range n.calls[chID] {
+		roster = append(roster, f)
+	}
+	c.sendEvent(map[string]any{"type": "call.start", "channel_id": chID, "peers": roster})
+	n.mu.Unlock()
+	n.peers.gossipCall(chID, "join")
+}
+
+func (n *Node) leaveCall(c *UIClient, chID string) {
+	n.mu.Lock()
+	if n.callOwner != c || (chID != "" && chID != n.callRoom) {
 		n.mu.Unlock()
 		return
 	}
-	delete(n.calls[chID], n.userID)
-	if len(n.calls[chID]) == 0 {
-		delete(n.calls, chID)
-	}
+	chID = n.callRoom
+	n.callOwner, n.callRoom = nil, ""
 	n.mu.Unlock()
 	n.peers.gossipCall(chID, "leave")
 }
 
-// peerCallEvent applies a gossiped call join/leave from a peer node.
-func (n *Node) peerCallEvent(chID, peerID, action string) {
+func (n *Node) canSendSignal(c *UIClient, to, chID string) bool {
 	n.mu.Lock()
-	if n.calls[chID] == nil {
-		n.calls[chID] = map[string]bool{}
-	}
-	_, was := n.calls[chID][peerID]
-	switch action {
-	case "join":
-		n.calls[chID][peerID] = true
-	case "leave":
-		delete(n.calls[chID], peerID)
-		if len(n.calls[chID]) == 0 {
-			delete(n.calls, chID)
-		}
-	}
-	n.mu.Unlock()
+	defer n.mu.Unlock()
+	_, joined := n.calls[n.callRoom][to]
+	return n.callOwner == c && joined && (chID == "" || chID == n.callRoom)
+}
 
-	if action == "join" && !was {
-		if f, err := n.db.friendByID(peerID); err == nil && f != nil {
-			n.hub.broadcastUI(map[string]any{"type": "call.peer-joined", "channel_id": chID, "peer": f})
-		}
-	}
-	if action == "leave" {
-		n.hub.broadcastUI(map[string]any{"type": "call.peer-left", "channel_id": chID, "user_id": peerID})
+func (n *Node) deliverSignal(from, chID string, data json.RawMessage) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, joined := n.calls[n.callRoom][from]; n.callOwner != nil && joined && (chID == "" || chID == n.callRoom) {
+		n.callOwner.sendEvent(map[string]any{
+			"type": "call.signal", "channel_id": n.callRoom, "from": from, "data": data,
+		})
 	}
 }
 
-// dropPeerCalls removes a disconnected peer from every call roster.
+func (n *Node) peerCallEvent(chID, peerID, action string) {
+	if chID == "" || !channelForUser(chID, n.identity().ID) || !channelForUser(chID, peerID) {
+		return
+	}
+	if action == "join" {
+		f, err := n.db.friendByID(peerID)
+		if err != nil || f == nil {
+			return
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.calls[chID] == nil {
+			n.calls[chID] = map[string]Friend{}
+		}
+		if _, joined := n.calls[chID][peerID]; !joined {
+			n.calls[chID][peerID] = *f
+			n.hub.broadcastUI(map[string]any{"type": "call.peer-joined", "channel_id": chID, "peer": f})
+		}
+	} else if action == "leave" {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.removeCallPeer(chID, peerID)
+	}
+}
+
+// removeCallPeer requires n.mu.
+func (n *Node) removeCallPeer(chID, peerID string) {
+	if _, joined := n.calls[chID][peerID]; !joined {
+		return
+	}
+	delete(n.calls[chID], peerID)
+	if len(n.calls[chID]) == 0 {
+		delete(n.calls, chID)
+	}
+	n.hub.broadcastUI(map[string]any{"type": "call.peer-left", "channel_id": chID, "user_id": peerID})
+}
+
 func (n *Node) dropPeerCalls(peerID string) {
 	n.mu.Lock()
-	var affected []string
-	for chID, members := range n.calls {
-		if members[peerID] {
-			delete(members, peerID)
-			if len(members) == 0 {
-				delete(n.calls, chID)
-			}
-			affected = append(affected, chID)
-		}
-	}
-	n.mu.Unlock()
-	for _, chID := range affected {
-		n.hub.broadcastUI(map[string]any{"type": "call.peer-left", "channel_id": chID, "user_id": peerID})
+	defer n.mu.Unlock()
+	for chID := range n.calls {
+		n.removeCallPeer(chID, peerID)
 	}
 }
 

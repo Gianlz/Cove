@@ -22,29 +22,33 @@ export default function Sidebar({
   const dmPartnerIds = new Set(dms.map((c) => c.peer?.id).filter(Boolean));
   const others = friends.filter((f) => !dmPartnerIds.has(f.id));
 
-  const row = (ch) => (
-    <button
-      key={ch.id}
-      onClick={() => onSelect(ch)}
-      aria-current={active?.id === ch.id ? "true" : undefined}
-      className={
-        "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors duration-150 " +
-        (active?.id === ch.id
-          ? "bg-[rgba(232,232,230,0.12)] text-bright"
-          : "text-mute hover:bg-white/[0.06] hover:text-dim")
-      }
-    >
-      {ch.kind === "dm" ? (
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
-          {(ch.peer?.name || "?")[0].toUpperCase()}
-        </span>
-      ) : (
-        <IconHash className="h-4 w-4 shrink-0 text-faint" />
-      )}
-      <span className="truncate">{ch.kind === "dm" ? ch.peer?.name || "dm" : ch.name}</span>
-      {ch.kind === "dm" && ch.peer && <span className="ml-auto"><Dot on={ch.peer.online} /></span>}
-    </button>
-  );
+  const row = (ch) => {
+    const friend = ch.kind === "dm" ? friends.find((f) => f.id === ch.peer?.id) : null;
+    const name = ch.kind === "dm" ? friend?.name || ch.peer?.name || ch.name || "dm" : ch.name;
+    return (
+      <button
+        key={ch.id}
+        onClick={() => onSelect(ch)}
+        aria-current={active?.id === ch.id ? "true" : undefined}
+        className={
+          "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors duration-150 " +
+          (active?.id === ch.id
+            ? "bg-[rgba(232,232,230,0.12)] text-bright"
+            : "text-mute hover:bg-white/[0.06] hover:text-dim")
+        }
+      >
+        {ch.kind === "dm" ? (
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
+            {name[0].toUpperCase()}
+          </span>
+        ) : (
+          <IconHash className="h-4 w-4 shrink-0 text-faint" />
+        )}
+        <span className="truncate">{name}</span>
+        {ch.kind === "dm" && <span className="ml-auto"><Dot on={friend?.online} /></span>}
+      </button>
+    );
+  };
 
   return (
     <nav className="flex w-60 shrink-0 flex-col border-r border-white/[0.06] bg-deep">

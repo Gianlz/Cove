@@ -24,7 +24,8 @@ function Toggle({ on, onClick, label }) {
 export default function Settings({ settings, onChange, friends, onScan, onAddFriend, onRemoveFriend, onClose }) {
   const [mics, setMics] = useState([]);
   const [cams, setCams] = useState([]);
-  const [monitor, setMonitor] = useState(true); // loopback: hear yourself while testing
+  const [spks, setSpks] = useState([]);
+  const [monitor, setMonitor] = useState(false);
   const [meterLevel, setMeterLevel] = useState(0);
   const [err, setErr] = useState("");
   const [peerAddr, setPeerAddr] = useState("");
@@ -45,8 +46,12 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
   useEffect(() => {
     let dead = false;
     setErr("");
-    navigator.mediaDevices
-      .getUserMedia({ audio: micConstraints(settings) })
+    const devices = navigator.mediaDevices;
+    if (!devices?.getUserMedia) {
+      setErr("Microphone access requires localhost or HTTPS");
+      return;
+    }
+    devices.getUserMedia({ audio: micConstraints(settings) })
       .then(async (stream) => {
         if (dead) {
           stream.getTracks().forEach((t) => t.stop());
@@ -55,6 +60,8 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
         test.current?.src.disconnect();
         const ctx = test.current?.ctx || new AudioContext();
         ctx.resume().catch(() => {});
+        // route the test through the chosen output device (Chrome 110+; no-op elsewhere)
+        if (ctx.setSinkId && settings.speakerId) ctx.setSinkId(settings.speakerId).catch(() => {});
         const src = ctx.createMediaStreamSource(stream);
         const gain = ctx.createGain();
         gain.gain.value = monitorRef.current ? 1 : 0; // loopback mute keeps the meter alive
@@ -65,15 +72,20 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
         gain.connect(ctx.destination);
         test.current = { stream, ctx, src, gain, an, buf: new Uint8Array(an.fftSize) };
         // labels only appear once permission is granted
-        const devs = await navigator.mediaDevices.enumerateDevices();
+        const devs = await devices.enumerateDevices();
+        if (dead) return;
         setMics(devs.filter((d) => d.kind === "audioinput").map(({ deviceId, label }) => ({ deviceId, label: label || "Microphone" })));
         setCams(devs.filter((d) => d.kind === "videoinput").map(({ deviceId, label }) => ({ deviceId, label: label || "Camera" })));
+        setSpks(devs.filter((d) => d.kind === "audiooutput").map(({ deviceId, label }) => ({ deviceId, label: label || "Speaker" })));
       })
-      .catch((e) => setErr("Microphone unavailable: " + e.message));
+      .catch((e) => {
+        if (!dead) setErr("Microphone unavailable: " + e.message);
+      });
     return () => {
       dead = true;
       test.current?.stream.getTracks().forEach((t) => t.stop());
       test.current?.src.disconnect();
+      test.current?.gain.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.micId, settings.noiseSuppression, settings.echoCancellation, settings.autoGainControl]);
@@ -95,6 +107,18 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
     const id = setInterval(() => setMeterLevel(test.current ? level(test.current) : 0), 120);
     return () => clearInterval(id);
   }, []);
+
+  // the toggle only flips state; the graph's gain was set once at acquisition,
+  // so push the new monitor value into the live gain node
+  useEffect(() => {
+    if (test.current) test.current.gain.gain.value = monitor ? 1 : 0;
+  }, [monitor]);
+
+  // switching the output device re-routes the live loopback immediately
+  useEffect(() => {
+    const ctx = test.current?.ctx;
+    if (ctx?.setSinkId) ctx.setSinkId(settings.speakerId).catch(() => {});
+  }, [settings.speakerId]);
 
   const hot = meterLevel > settings.threshold;
   const pct = Math.min(100, (meterLevel / METER_MAX) * 100);
@@ -132,7 +156,7 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
       aria-label="Settings"
     >
       <div
-        className="pop-in w-full max-w-md overflow-hidden rounded-2xl border border-line bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
+        className="pop-in max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-line bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-white/[0.08] px-4 py-3">
@@ -151,6 +175,10 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-dim">Camera</span>
                 {select(settings.camId, cams, (v) => onChange({ camId: v }))}
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-dim">Speaker</span>
+                {select(settings.speakerId, spks, (v) => onChange({ speakerId: v }))}
               </label>
             </div>
           </section>

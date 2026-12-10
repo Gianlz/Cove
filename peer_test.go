@@ -82,6 +82,64 @@ func TestBackfillAfterDisconnect(t *testing.T) {
 	}
 }
 
+func TestBackfillIncludesOlderUUIDLearnedLater(t *testing.T) {
+	a := newTestNode(t, "alice")
+	b := newTestNode(t, "bob")
+	olderID := newID()
+	newerID := newID()
+	if _, err := a.db.insertMessage(Message{ID: newerID, ChannelID: "c1", Kind: "text", Body: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	bUI := uiConnect(t, b)
+	linkNodes(t, a, b)
+	uiWait(t, bUI, "message")
+	deadline := time.Now().Add(5 * time.Second)
+	for *b.db.syncPosition(a.userID) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the first batch did not save a sync position")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	a.peers.stopDialLoop(b.userID)
+	a.peers.mu.Lock()
+	conn := a.peers.conns[b.userID]
+	a.peers.mu.Unlock()
+	conn.close()
+	uiWait(t, bUI, "peer.offline")
+	if _, err := a.db.insertMessage(Message{ID: olderID, ChannelID: "c1", Kind: "text", Body: "learned later"}); err != nil {
+		t.Fatal(err)
+	}
+	a.peers.spawnDialLoop(b.userID)
+	evt := uiWait(t, bUI, "message")
+	if got := evt["message"].(map[string]any)["id"]; got != olderID {
+		t.Fatalf("expected the older message, got %v", got)
+	}
+}
+
+func TestRemovedPeerCanBeAddedManually(t *testing.T) {
+	a := newTestNode(t, "alice")
+	b := newTestNode(t, "bob")
+	linkNodes(t, a, b)
+	aUI := uiConnect(t, a)
+
+	code, _ := apiDo(t, b, "DELETE", "/api/friends/"+a.userID, nil)
+	if code != 204 {
+		t.Fatalf("remove friend: %d", code)
+	}
+	uiWait(t, aUI, "peer.offline")
+	if c, _, err := a.peers.dialOnce(b.addr, b.userID); err == nil {
+		c.close()
+		t.Fatal("removed peer was able to reconnect")
+	}
+
+	code, f := apiObj(t, b, "POST", "/api/friends", map[string]string{"addr": a.addr})
+	if code != 200 || f["id"] != a.userID {
+		t.Fatalf("re-add: %d %v", code, f)
+	}
+	waitConnected(t, a, b)
+}
+
 func TestDMFiltering(t *testing.T) {
 	a := newTestNode(t, "alice")
 	b := newTestNode(t, "bob")
@@ -106,10 +164,10 @@ func TestDMFiltering(t *testing.T) {
 		t.Fatalf("DM body: %v", evt["message"])
 	}
 
-	// carol is relayed the message but must discard it (not in the pair)
+	// Carol receives neither the channel nor its message.
 	uiNoEvent(t, cUI, "message", 500*time.Millisecond)
-	if cur := c.db.getCursor(b.userID); cur == "" {
-		t.Fatal("carol's cursor for bob should have advanced past the discarded DM")
+	if ch, _ := c.db.channelByID(chID); ch != nil {
+		t.Fatalf("carol stored a DM channel she is not part of: %+v", ch)
 	}
 	if msgs, _ := c.db.listMessages(chID, "", 10); len(msgs) != 0 {
 		t.Fatalf("carol stored a DM she is not part of: %+v", msgs)
@@ -134,6 +192,12 @@ func TestCallRosterAndSignals(t *testing.T) {
 	if peer["id"] != a.userID {
 		t.Fatalf("peer-joined: %+v", peer)
 	}
+	bUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1"})
+	evt = uiWait(t, bUI, "call.start")
+	if len(evt["peers"].([]any)) != 1 {
+		t.Fatalf("joining roster: %v", evt["peers"])
+	}
+	uiWait(t, aUI, "call.peer-joined")
 
 	// alice -> bob signal
 	aUI.WriteJSON(map[string]any{"type": "call.signal", "to": b.userID, "data": map[string]string{"sdp": "offer-1"}})
@@ -152,8 +216,8 @@ func TestCallRosterAndSignals(t *testing.T) {
 		t.Fatalf("reverse signal: %v", evt)
 	}
 
-	// alice leaves: bob hears about it
-	aUI.WriteJSON(map[string]any{"type": "call.leave", "channel_id": "c1"})
+	// Closing Alice's tab leaves the call and updates Bob's roster.
+	aUI.Close()
 	evt = uiWait(t, bUI, "call.peer-left")
 	if evt["user_id"] != a.userID {
 		t.Fatalf("peer-left: %v", evt["user_id"])
@@ -163,9 +227,12 @@ func TestCallRosterAndSignals(t *testing.T) {
 func TestChannelSync(t *testing.T) {
 	a := newTestNode(t, "alice")
 	b := newTestNode(t, "bob")
+	c := newTestNode(t, "carol")
 	linkNodes(t, a, b)
+	linkNodes(t, b, c)
 
 	bUI := uiConnect(t, b)
+	cUI := uiConnect(t, c)
 
 	code, out := apiObj(t, a, "POST", "/api/channels", map[string]any{"name": "design"})
 	if code != 200 {
@@ -178,6 +245,10 @@ func TestChannelSync(t *testing.T) {
 	ch := evt["channel"].(map[string]any)
 	if ch["name"] != "design" || ch["id"] != newID {
 		t.Fatalf("synced channel: %+v", ch)
+	}
+	evt = uiWait(t, cUI, "channel.new")
+	if evt["channel"].(map[string]any)["id"] != newID {
+		t.Fatalf("relayed channel: %+v", evt)
 	}
 	// …and it is queryable on b
 	code, list := apiDo(t, b, "GET", "/api/channels", nil)
@@ -227,4 +298,49 @@ func TestPeerOfflinePresence(t *testing.T) {
 	if evt["friend"].(map[string]any)["id"] != b.userID {
 		t.Fatalf("peer.offline: %v", evt["friend"])
 	}
+}
+
+func TestTypingIndicator(t *testing.T) {
+	a := newTestNode(t, "alice")
+	b := newTestNode(t, "bob")
+	linkNodes(t, a, b)
+
+	aUI := uiConnect(t, a)
+	bUI := uiConnect(t, b)
+
+	aUI.WriteJSON(map[string]any{"type": "typing", "channel_id": "c1"})
+	evt := uiWait(t, bUI, "typing")
+	if evt["channel_id"] != "c1" || evt["user_id"] != a.userID || evt["user_name"] != "alice" {
+		t.Fatalf("typing event: %+v", evt)
+	}
+	// the typist's own tabs never see it
+	uiNoEvent(t, aUI, "typing", 500*time.Millisecond)
+}
+
+func TestTypingDMFilter(t *testing.T) {
+	a := newTestNode(t, "alice")
+	b := newTestNode(t, "bob")
+	c := newTestNode(t, "carol")
+	linkNodes(t, a, b)
+	linkNodes(t, b, c)
+
+	aUI := uiConnect(t, a)
+	bUI := uiConnect(t, b)
+	cUI := uiConnect(t, c)
+
+	// alice opens a DM with bob
+	code, out := apiObj(t, a, "POST", "/api/dm", map[string]any{"user_id": b.userID})
+	if code != 200 {
+		t.Fatalf("openDM: %d %v", code, out)
+	}
+	chID := out["id"].(string)
+
+	// Bob's typing pulse goes to Alice.
+	bUI.WriteJSON(map[string]any{"type": "typing", "channel_id": chID})
+	evt := uiWait(t, aUI, "typing")
+	if evt["user_id"] != b.userID || evt["user_name"] != "bob" {
+		t.Fatalf("DM typing: %+v", evt)
+	}
+	// Carol is outside the pair.
+	uiNoEvent(t, cUI, "typing", 500*time.Millisecond)
 }

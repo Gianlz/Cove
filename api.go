@@ -24,8 +24,9 @@ type MeUser struct {
 }
 
 func (n *Node) me(w http.ResponseWriter, r *http.Request) {
-	u := &MeUser{ID: n.userID, Name: n.userName}
-	if n.userID == "" {
+	user := n.identity()
+	u := &user
+	if u.ID == "" {
 		u = nil // first run: onboarding will create the identity
 	}
 	writeJSON(w, http.StatusOK, meOut{User: u, Announce: n.announce})
@@ -48,7 +49,7 @@ func (n *Node) setIdentity(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, meOut{User: &MeUser{ID: n.userID, Name: n.userName}, Announce: n.announce})
+	n.me(w, r)
 }
 
 func (n *Node) listFriends(w http.ResponseWriter, r *http.Request) {
@@ -75,39 +76,29 @@ func (n *Node) addFriendByAddr(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "addr required")
 		return
 	}
-	c, hello, err := n.peers.dialOnce(addr, "")
+	c, _, err := n.peers.dialOnce(addr, "")
 	if err != nil {
 		httpError(w, http.StatusBadGateway, "could not reach a cove node at "+addr+": "+err.Error())
 		return
 	}
-	c.close() // throwaway probe; the dial loop or their dial keeps us linked
-
-	f, err := n.db.friendByID(hello.ID)
+	if !n.peers.register(c, true) {
+		httpError(w, http.StatusBadGateway, "could not link friend")
+		return
+	}
+	f, err := n.db.friendByID(c.peerID)
 	if err != nil {
 		log500(w, err)
 		return
-	}
-	if f == nil {
-		name := hello.Name
-		if name == "" {
-			name = "peer"
-		}
-		f = &Friend{ID: hello.ID, Name: name, Addr: addr}
-		n.db.addFriend(*f)
-		n.hub.broadcastUI(map[string]any{"type": "friend.added", "friend": f})
-	} else {
-		f.Addr = addr
-		n.db.addFriend(*f)
-	}
-	if n.userID != "" && n.userID < f.ID {
-		n.peers.spawnDialLoop(f.ID)
 	}
 	writeJSON(w, http.StatusOK, f)
 }
 
 func (n *Node) removeFriend(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	n.peers.removeFriend(id)
+	if err := n.peers.removeFriend(id); err != nil {
+		log500(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -128,19 +119,9 @@ func (n *Node) listChannels(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]channelOut, 0, len(channels))
 	for _, ch := range channels {
-		var peer *Friend
-		if ch.Kind == "dm" {
-			if a, b, ok := dmPair(ch.ID); ok {
-				other := a
-				if other == n.userID {
-					other = b
-				}
-				if f, err := n.db.friendByID(other); err == nil {
-					peer = f
-				}
-			}
+		if view, visible := n.channelView(ch); visible {
+			out = append(out, view)
 		}
-		out = append(out, channelOut{Channel: ch, Peer: peer})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -168,7 +149,7 @@ func (n *Node) createChannel(w http.ResponseWriter, r *http.Request) {
 
 func (n *Node) history(w http.ResponseWriter, r *http.Request) {
 	chID := r.PathValue("id")
-	if a, b, ok := dmPair(chID); ok && a != n.userID && b != n.userID {
+	if !channelForUser(chID, n.identity().ID) {
 		httpError(w, http.StatusForbidden, "not a member of this DM")
 		return
 	}
@@ -193,7 +174,7 @@ func (n *Node) startDM(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if body.UserID == n.userID {
+	if body.UserID == n.identity().ID {
 		httpError(w, http.StatusBadRequest, "can't DM yourself")
 		return
 	}

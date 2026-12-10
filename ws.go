@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -47,7 +48,7 @@ func (h *Hub) remove(c *UIClient) {
 }
 
 // broadcastUI pushes an event to every open browser tab.
-func (h *Hub) broadcastUI(v any) {
+func (h *Hub) broadcastUI(v map[string]any) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return
@@ -59,7 +60,7 @@ func (h *Hub) broadcastUI(v any) {
 	}
 	h.mu.Unlock()
 	for _, c := range clients {
-		c.sendJSON(b)
+		c.sendJSON(b, v["type"] == "typing")
 	}
 }
 
@@ -67,14 +68,18 @@ type UIClient struct {
 	hub  *Hub
 	conn *websocket.Conn
 	send chan []byte
+	done chan struct{}
 }
 
-func (c *UIClient) sendJSON(b []byte) {
+func (c *UIClient) sendJSON(b []byte, ephemeral bool) {
 	select {
 	case c.send <- b:
+	case <-c.done:
 	default:
-		// slow tab: drop rather than block the hub
-		log.Printf("dropping message for slow UI client")
+		if !ephemeral {
+			log.Printf("reconnecting slow UI client")
+			c.conn.Close()
+		}
 	}
 }
 
@@ -83,8 +88,8 @@ func (n *Node) ws(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &UIClient{hub: n.hub, conn: conn, send: make(chan []byte, 64)}
-	n.hub.add(c)
+	c := &UIClient{hub: n.hub, conn: conn, send: make(chan []byte, 64), done: make(chan struct{})}
+	n.sendCallRosters(c)
 	go c.writePump()
 	c.readPump()
 }
@@ -112,12 +117,19 @@ func (c *UIClient) writePump() {
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
+		case <-c.done:
+			return
 		}
 	}
 }
 
 func (c *UIClient) readPump() {
-	defer c.conn.Close()
+	defer func() {
+		close(c.done)
+		c.hub.remove(c)
+		c.conn.Close()
+		c.hub.node.leaveCall(c, "")
+	}()
 	c.conn.SetReadLimit(64 << 10)
 	c.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	c.conn.SetPongHandler(func(string) error {
@@ -143,22 +155,23 @@ func (c *UIClient) sendEvent(v any) {
 	if err != nil {
 		return
 	}
-	select {
-	case c.send <- b:
-	default:
-	}
+	c.sendJSON(b, false)
 }
 
 func (n *Node) handleUIEvent(c *UIClient, evt *uiEvent) {
 	switch evt.Type {
 	case "message":
 		n.uiMessage(c, evt)
+	case "typing":
+		n.uiTyping(evt)
 	case "call.join":
 		n.uiJoinCall(c, evt)
 	case "call.leave":
-		n.leaveCall(evt.ChannelID)
+		n.leaveCall(c, evt.ChannelID)
 	case "call.signal":
-		n.peers.sendSignal(evt.To, n.userID, evt.Data)
+		if n.canSendSignal(c, evt.To, evt.ChannelID) {
+			n.peers.sendSignal(evt.To, n.identity().ID, evt.ChannelID, evt.Data)
+		}
 	default:
 		c.sendEvent(map[string]any{"type": "error", "message": "unknown event type"})
 	}
@@ -169,16 +182,17 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	if body == "" && evt.Blob == nil {
 		return
 	}
-	if len(body) > maxBodyLen {
+	if utf8.RuneCountInString(body) > maxBodyLen {
 		c.sendEvent(map[string]any{"type": "error", "message": "message too long"})
 		return
 	}
-	if n.userID == "" {
+	user := n.identity()
+	if user.ID == "" {
 		c.sendEvent(map[string]any{"type": "error", "message": "set a username first"})
 		return
 	}
 	// DM channels: only the pair may post
-	if a, b, ok := dmPair(evt.ChannelID); ok && a != n.userID && b != n.userID {
+	if !channelForUser(evt.ChannelID, user.ID) {
 		c.sendEvent(map[string]any{"type": "error", "message": "not a member of this DM"})
 		return
 	}
@@ -198,7 +212,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 			MIME:   evt.Blob.MIME,
 			Origin: n.announce,
 		}
-		if strings.HasPrefix(blob.MIME, "image/") {
+		if inlineMIME(blob.MIME) {
 			kind = "image"
 		} else {
 			kind = "file"
@@ -208,20 +222,36 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	m := Message{
 		ID:         newID(),
 		ChannelID:  evt.ChannelID,
-		SenderID:   n.userID,
-		SenderName: n.userName,
+		SenderID:   user.ID,
+		SenderName: user.Name,
 		Kind:       kind,
 		Body:       body,
 		CreatedAt:  time.Now().UnixMilli(),
 		Blob:       blob,
 	}
-	n.deliverMessage(m, "")
+	if err := n.deliverMessage(m, ""); err != nil {
+		c.sendEvent(map[string]any{"type": "error", "message": "could not save message"})
+	}
+}
+
+// uiTyping pings peer nodes only — no local echo (your own tabs never show
+// your typing) and no error replies: typing is ephemeral, drop silently.
+func (n *Node) uiTyping(evt *uiEvent) {
+	user := n.identity()
+	if user.ID == "" || evt.ChannelID == "" {
+		return
+	}
+	// DM channels: only the pair may type
+	if !channelForUser(evt.ChannelID, user.ID) {
+		return
+	}
+	n.peers.gossipTyping(evt.ChannelID)
 }
 
 func (n *Node) uiJoinCall(c *UIClient, evt *uiEvent) {
-	if n.userID == "" {
+	user := n.identity()
+	if user.ID == "" || evt.ChannelID == "" || !channelForUser(evt.ChannelID, user.ID) {
 		return
 	}
-	roster := n.joinCall(evt.ChannelID)
-	c.sendEvent(map[string]any{"type": "call.start", "channel_id": evt.ChannelID, "peers": roster})
+	n.joinCall(c, evt.ChannelID)
 }

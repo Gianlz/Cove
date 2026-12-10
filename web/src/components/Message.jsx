@@ -12,18 +12,18 @@ function fmtSize(bytes) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-// Blobs live on the node that uploaded them: our own copy is served by this
-// node (relative URL), anyone else's is fetched from their announce address.
-function blobUrl(blob, myAnnounce) {
-  return blob.origin && blob.origin !== myAnnounce
-    ? `http://${blob.origin}/blobs/${blob.id}`
-    : `/blobs/${blob.id}`;
-}
-
-export default function Message({ msg, announce, grouped, onOpenLightbox }) {
-  const [imgFailed, setImgFailed] = useState(false);
+export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox }) {
+  const [failedURL, setFailedURL] = useState(null);
   const blob = msg.blob;
-  const url = blob ? blobUrl(blob, announce) : null;
+  const origin = isOwn ? "" : peerAddr || blob?.origin;
+  const localBlob = `/blobs/${blob?.id}`;
+  let url = localBlob;
+  if (!isOwn && blob) {
+    url = !peerAddr && origin && location.protocol === "http:"
+      ? `http://${origin}${localBlob}`
+      : `/attachments/${msg.id}/${blob.id}`;
+  }
+  const image = msg.kind === "image" && ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon"].includes(blob?.mime);
 
   return (
     <div className={"msg-in group relative flex gap-3 " + (grouped ? "mt-0.5" : "mt-4")}>
@@ -51,19 +51,19 @@ export default function Message({ msg, announce, grouped, onOpenLightbox }) {
           <div className="whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
         )}
 
-        {msg.kind === "image" && blob && (
+        {image && (
           <div>
             {msg.body && <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
-            {imgFailed ? (
+            {failedURL === url ? (
               <div className="max-w-md rounded-xl border border-line bg-card px-3 py-2 text-xs text-mute">
-                Image unavailable — the bytes live on {blob.origin || "the sender's"} node. Ask them to come online,
-                then reload.
+                Image unavailable.{" "}
+                <button className="underline hover:text-bright" onClick={() => setFailedURL(null)}>Try again</button>
               </div>
             ) : (
               <img
                 src={url}
                 alt={blob.name}
-                onError={() => setImgFailed(true)}
+                onError={() => setFailedURL(url)}
                 onClick={() => onOpenLightbox(url)}
                 className="max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/10 transition hover:ring-white/20"
               />
@@ -71,33 +71,36 @@ export default function Message({ msg, announce, grouped, onOpenLightbox }) {
           </div>
         )}
 
-        {msg.kind === "file" && blob && (
-          <div className="max-w-md rounded-xl border border-line bg-card p-3">
-            <div className="flex items-center gap-2">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pop text-dim">
-                <IconFileText className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate font-medium text-bright">{blob.name}</div>
-                <div className="font-ui text-xs text-mute">{fmtSize(blob.size)}</div>
+        {!image && blob && (
+          <>
+            {msg.body && <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
+            <div className="max-w-md rounded-xl border border-line bg-card p-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pop text-dim">
+                  <IconFileText className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-bright">{blob.name}</div>
+                  <div className="font-ui text-xs text-mute">{fmtSize(blob.size)}</div>
+                </div>
+                <div className="flex-1" />
+                <a
+                  href={`${url}?name=${encodeURIComponent(blob.name)}`}
+                  download={blob.name}
+                  title={origin ? `Served by ${origin}` : undefined}
+                  className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-txt px-3 font-ui text-xs font-semibold text-deep transition hover:bg-bright"
+                >
+                  <IconDownload className="h-4 w-4" />
+                  Download
+                </a>
               </div>
-              <div className="flex-1" />
-              <a
-                href={url}
-                download={blob.name}
-                title={blob.origin !== announce ? `Served by ${blob.origin}` : undefined}
-                className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-txt px-3 font-ui text-xs font-semibold text-deep transition hover:bg-bright"
-              >
-                <IconDownload className="h-4 w-4" />
-                Download
-              </a>
+              {origin && (
+                <div className="mt-2 border-t border-white/[0.06] pt-2 text-xs text-mute">
+                  Served by {origin} — available while their node is online.
+                </div>
+              )}
             </div>
-            {blob.origin !== announce && (
-              <div className="mt-2 border-t border-white/[0.06] pt-2 text-xs text-mute">
-                Served by {blob.origin} — available while their node is online.
-              </div>
-            )}
-          </div>
+          </>
         )}
       </div>
     </div>

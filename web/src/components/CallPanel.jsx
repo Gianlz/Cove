@@ -13,10 +13,14 @@ import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconResto
 // resize it from the edges, click to stack it on top, double-click to
 // maximize. Nothing is tiled automatically once you've placed it.
 export default function CallPanel({ panelRef, me, channel, peers, settings, sendSignal, onLeave }) {
-  const pcs = useRef(new Map()); // peerID -> {pc, polite, makingOffer, stream, analyser, videoEl}
+  const pcs = useRef(new Map());
+  const queuedSignals = useRef(new Map());
+  const mounted = useRef(false);
   const micStream = useRef(null);
+  const micEnabled = useRef(true);
   const camStream = useRef(null);
   const screenStream = useRef(null);
+  const captureBusy = useRef(false);
   const [ready, setReady] = useState(false);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(false);
@@ -38,6 +42,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   const zTop = useRef(1);
   const spawnCount = useRef(0);
   const dockRef = useRef(null);
+  const stopGesture = useRef(null);
   // talking detection: one shared AudioContext, one analyser per participant
   const audioCtx = useRef(null);
   const localAnalyser = useRef(null);
@@ -46,10 +51,14 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   const thresholdRef = useRef(settings.threshold); // live-tunable from settings
   thresholdRef.current = settings.threshold;
 
-  const signal = (to, data) => sendSignal({ type: "call.signal", to, data });
+  const signal = (to, data) => sendSignal({ type: "call.signal", channel_id: channel.id, to, data });
 
   function makeAnalyser(stream) {
-    if (!audioCtx.current) audioCtx.current = new AudioContext();
+    if (!audioCtx.current) {
+      audioCtx.current = new AudioContext();
+      // route call audio to the chosen output device (Chrome 110+; system default elsewhere)
+      if (audioCtx.current.setSinkId && settings.speakerId) audioCtx.current.setSinkId(settings.speakerId).catch(() => {});
+    }
     audioCtx.current.resume().catch(() => {});
     const src = audioCtx.current.createMediaStreamSource(stream);
     const an = audioCtx.current.createAnalyser();
@@ -58,18 +67,11 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     return { src, an, buf: new Uint8Array(an.fftSize) };
   }
 
-  // Route a remote tile's <video> element audio through the shared AudioContext
-  // so a per-peer GainNode can shape it (0–200%). The talking analyser taps
-  // the raw stream upstream, so the ring keeps working at any volume. Both
-  // ontrack and the video ref can fire first — wire whichever comes second,
-  // never twice (createMediaElementSource throws on a second call).
-  function wirePlayback(entry) {
-    if (!entry.videoEl || entry.wired || !audioCtx.current) return;
-    entry.wired = true;
-    const src = audioCtx.current.createMediaElementSource(entry.videoEl);
+  function wirePlayback(entry, track) {
+    entry.analyser = makeAnalyser(new MediaStream([track]));
     entry.gain = audioCtx.current.createGain();
     entry.gain.gain.value = volumesRef.current[entry.id] ?? 1;
-    src.connect(entry.gain);
+    entry.analyser.an.connect(entry.gain);
     entry.gain.connect(audioCtx.current.destination);
   }
 
@@ -90,26 +92,33 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       pc,
       polite: me.id < p.id,
       makingOffer: false,
-      stream: new MediaStream(),
+      settingAnswer: false,
+      ignoreOffer: false,
+      signals: Promise.resolve(),
+      videoStream: null,
+      videoSender: null,
       analyser: null,
       videoEl: null,
       gain: null,
-      wired: false,
     };
     pcs.current.set(p.id, entry);
 
-    micStream.current?.getTracks().forEach((t) => pc.addTrack(t, micStream.current));
-    // a peer that joins mid-share gets the screen, not the camera
-    if (screenStream.current) {
-      pc.addTrack(screenStream.current.getVideoTracks()[0], screenStream.current);
-    } else if (camOn && camStream.current) {
-      pc.addTrack(camStream.current.getVideoTracks()[0], camStream.current);
+    const micTrack = micStream.current?.getAudioTracks()[0];
+    if (micTrack) {
+      pc.addTrack(micTrack, micStream.current);
+    } else if (!entry.polite) {
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
+    const video = screenStream.current || camStream.current;
+    if (video) {
+      setPeerVideo(entry, video);
+      if (screenStream.current) signal(p.id, { screen: true });
     }
 
     pc.onnegotiationneeded = async () => {
       try {
         entry.makingOffer = true;
-        await pc.setLocalDescription(await pc.createOffer());
+        await pc.setLocalDescription();
         signal(p.id, { description: pc.localDescription });
       } catch (e) {
         console.error("negotiation failed", e);
@@ -123,28 +132,35 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     };
 
     pc.ontrack = (e) => {
-      entry.stream.addTrack(e.track);
-      if (e.track.kind === "audio" && !entry.analyser) entry.analyser = makeAnalyser(entry.stream);
+      if (e.track.kind === "audio" && !entry.analyser) wirePlayback(entry, e.track);
       if (e.track.kind === "video") {
-        setVideoPeers((v) => (v.includes(p.id) ? v : [...v, p.id]));
-        e.track.onended = () => setVideoPeers((v) => v.filter((id) => id !== p.id));
+        const stream = new MediaStream([e.track]);
+        entry.videoStream = stream;
+        if (entry.videoEl) entry.videoEl.srcObject = stream;
+        const show = () => {
+          if (entry.videoStream === stream) setVideoPeers((v) => (v.includes(p.id) ? v : [...v, p.id]));
+        };
+        const hide = () => {
+          if (entry.videoStream === stream) setVideoPeers((v) => v.filter((id) => id !== p.id));
+        };
+        show();
+        e.track.onunmute = show;
+        e.track.onmute = hide;
+        e.track.onended = hide;
       }
-      if (entry.videoEl) entry.videoEl.srcObject = entry.stream;
-      wirePlayback(entry);
     };
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed") {
-        pc.close();
-        entry.gain?.disconnect();
-        pcs.current.delete(p.id);
+        pc.restartIce();
       }
     };
+    for (const data of queuedSignals.current.get(p.id) || []) receiveSignal(p.id, data);
+    queuedSignals.current.delete(p.id);
   }
 
   // keep one PC per current peer, drop the rest
   useEffect(() => {
-    if (!ready) return;
     for (const [id, entry] of pcs.current) {
       if (!peers.some((p) => p.id === id)) {
         entry.pc.close();
@@ -153,13 +169,15 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
         delete speakState.current[id];
         if (volOpen === id) setVolOpen(null);
         pcs.current.delete(id);
+        setVideoPeers((v) => v.filter((pid) => pid !== id));
+        setScreenPeers((s) => s.filter((pid) => pid !== id));
       }
     }
     for (const p of peers) {
       if (!pcs.current.has(p.id)) createPeer(p);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peers, ready]);
+  }, [peers]);
 
   // every participant gets a floating window; new ones cascade in from the
   // top-right, placed windows are never moved by the app
@@ -210,7 +228,6 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   // talking indicator: RMS of each audio stream, with hysteresis so the ring
   // doesn't flicker between syllables (quiet for >350ms = stopped talking)
   useEffect(() => {
-    if (!ready) return;
     const id = setInterval(() => {
       const next = {};
       const check = (key, an) => {
@@ -234,82 +251,111 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       });
     }, 120);
     return () => clearInterval(id);
-  }, [ready]);
+  }, []);
 
   // acquire the mic on mount; release everything on unmount
   useEffect(() => {
-    let cancelled = false;
-    navigator.mediaDevices
-      .getUserMedia({ audio: micConstraints(settings) })
-      .then((stream) => {
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        micStream.current = stream;
-        localAnalyser.current = makeAnalyser(stream);
-        setReady(true);
-      })
-      .catch((e) => setErr("Microphone unavailable: " + e.message));
+    mounted.current = true;
+    const devices = navigator.mediaDevices;
+    if (!devices?.getUserMedia) {
+      setErr("Microphone access requires localhost or HTTPS");
+    } else {
+      devices.getUserMedia({ audio: micConstraints(settings) })
+        .then((stream) => {
+          if (!mounted.current) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          micStream.current = stream;
+          const track = stream.getAudioTracks()[0];
+          track.enabled = micEnabled.current;
+          localAnalyser.current = makeAnalyser(stream);
+          setReady(true);
+          for (const { pc } of pcs.current.values()) {
+            const audio = pc.getTransceivers().find((t) => t.receiver.track.kind === "audio");
+            if (audio) {
+              audio.direction = "sendrecv";
+              audio.sender.replaceTrack(track).catch(console.error);
+            } else {
+              pc.addTrack(track, stream);
+            }
+          }
+        })
+        .catch((e) => {
+          if (mounted.current) setErr("Microphone unavailable: " + e.message);
+        });
+    }
     return () => {
-      cancelled = true;
+      mounted.current = false;
+      stopGesture.current?.();
       pcs.current.forEach(({ pc }) => pc.close());
       pcs.current.clear();
       micStream.current?.getTracks().forEach((t) => t.stop());
       camStream.current?.getTracks().forEach((t) => t.stop());
       screenStream.current?.getTracks().forEach((t) => t.stop());
       localAnalyser.current?.src.disconnect();
-      audioCtx.current?.close();
+      audioCtx.current?.close().catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useImperativeHandle(panelRef, () => ({
-    onSignal: async (from, data) => {
-      const entry = pcs.current.get(from);
-      if (!entry) return;
-      const { pc } = entry;
+  function receiveSignal(from, data) {
+    const entry = pcs.current.get(from);
+    if (!entry) {
+      const queue = queuedSignals.current.get(from) || [];
+      queuedSignals.current.set(from, [...queue, data]);
+      return;
+    }
+    const { pc } = entry;
+    entry.signals = entry.signals.then(async () => {
+      if (pc.signalingState === "closed") return;
       try {
         if (data.description) {
           const isOffer = data.description.type === "offer";
-          const collision = isOffer && (entry.makingOffer || pc.signalingState !== "stable");
-          if (!entry.polite && collision) return; // impolite peer ignores the glare
-          await pc.setRemoteDescription(data.description);
+          const readyForOffer = !entry.makingOffer && (pc.signalingState === "stable" || entry.settingAnswer);
+          entry.ignoreOffer = !entry.polite && isOffer && !readyForOffer;
+          if (entry.ignoreOffer) return;
+          entry.settingAnswer = !isOffer;
+          try {
+            await pc.setRemoteDescription(data.description);
+          } finally {
+            entry.settingAnswer = false;
+          }
           if (isOffer) {
-            await pc.setLocalDescription(await pc.createAnswer());
+            await pc.setLocalDescription();
             signal(from, { description: pc.localDescription });
           }
         } else if (data.candidate) {
-          await pc.addIceCandidate(data.candidate);
+          if (!entry.ignoreOffer) await pc.addIceCandidate(data.candidate);
         } else if (data.videoOff) {
           setVideoPeers((v) => v.filter((id) => id !== from));
           setScreenPeers((s) => s.filter((id) => id !== from));
         } else if (data.screen !== undefined) {
           setScreenPeers((s) => (data.screen ? (s.includes(from) ? s : [...s, from]) : s.filter((id) => id !== from)));
+          if (data.videoOn) setVideoPeers((v) => (v.includes(from) ? v : [...v, from]));
         }
       } catch (e) {
         console.error("signal failed", e);
       }
-    },
-  }));
+    });
+  }
+
+  useImperativeHandle(panelRef, () => ({ onSignal: receiveSignal }));
 
   function toggleMic() {
     const next = !micOn;
+    micEnabled.current = next;
     micStream.current?.getAudioTracks().forEach((t) => (t.enabled = next));
     setMicOn(next);
   }
 
   async function toggleVideo() {
+    if (captureBusy.current) return;
     if (camOn) {
       if (!screenStream.current) {
         for (const [id, entry] of pcs.current) {
-          for (const sender of entry.pc.getSenders()) {
-            if (sender.track?.kind === "video") {
-              sender.track.stop();
-              entry.pc.removeTrack(sender);
-              signal(id, { videoOff: true });
-            }
-          }
+          setPeerVideo(entry, null);
+          signal(id, { videoOff: true });
         }
         setLocalVideo(null);
       }
@@ -320,54 +366,82 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       setCamOn(false);
       return;
     }
+    captureBusy.current = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { deviceId: settings.camId ? { ideal: settings.camId } : undefined, width: 1280, height: 720 },
       });
+      if (!mounted.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      setErr("");
       camStream.current = stream;
       if (!screenStream.current) {
-        pcs.current.forEach(({ pc }) => pc.addTrack(stream.getVideoTracks()[0], stream));
+        for (const [id, entry] of pcs.current) {
+          setPeerVideo(entry, stream);
+          signal(id, { screen: false, videoOn: true });
+        }
         setLocalVideo(stream);
       }
       setCamOn(true);
     } catch (e) {
-      setErr("Camera unavailable: " + e.message);
+      if (mounted.current) setErr("Camera unavailable: " + e.message);
+    } finally {
+      captureBusy.current = false;
     }
   }
 
   async function toggleScreen() {
+    if (captureBusy.current) return;
     if (screenStream.current) return stopScreenShare();
+    captureBusy.current = true;
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      if (!mounted.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      setErr("");
       screenStream.current = stream;
       const track = stream.getVideoTracks()[0];
       track.onended = stopScreenShare; // browser's own "Stop sharing" control
       for (const [id, entry] of pcs.current) {
-        const sender = entry.pc.getSenders().find((s) => s.track?.kind === "video");
-        if (sender) sender.replaceTrack(track); // swap in place, no renegotiation
-        else entry.pc.addTrack(track, stream); // camera was off: needs an offer
-        signal(id, { screen: true });
+        setPeerVideo(entry, stream);
+        signal(id, { screen: true, videoOn: true });
       }
       setLocalVideo(stream);
       setSharing(true);
     } catch (e) {
-      if (e.name !== "NotAllowedError") setErr("Screen share failed: " + e.message); // NotAllowedError = picker dismissed
+      if (mounted.current && e.name !== "NotAllowedError") setErr("Screen share failed: " + e.message);
+    } finally {
+      captureBusy.current = false;
     }
+  }
+
+  function setPeerVideo(entry, stream) {
+    const track = stream?.getVideoTracks()[0] || null;
+    const { pc, videoSender } = entry;
+    if (!videoSender) {
+      if (track) entry.videoSender = pc.addTrack(track, stream);
+      return;
+    }
+    videoSender.replaceTrack(track).catch(() => {
+      if (!track || pc.signalingState === "closed" || (screenStream.current || camStream.current) !== stream) return;
+      pc.removeTrack(videoSender);
+      entry.videoSender = pc.addTrack(track, stream);
+    });
   }
 
   function stopScreenShare() {
     if (!screenStream.current) return; // guard: onended + button click can both fire
     screenStream.current.getTracks().forEach((t) => t.stop());
     screenStream.current = null;
-    const camTrack = camStream.current?.getVideoTracks()[0] || null;
     for (const [id, entry] of pcs.current) {
-      const sender = entry.pc.getSenders().find((s) => s.track?.kind === "video");
-      if (!sender) continue;
-      if (camTrack) {
-        sender.replaceTrack(camTrack);
-        signal(id, { screen: false });
+      setPeerVideo(entry, camStream.current);
+      if (camStream.current) {
+        signal(id, { screen: false, videoOn: true });
       } else {
-        entry.pc.removeTrack(sender);
         signal(id, { videoOff: true });
       }
     }
@@ -383,6 +457,20 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       return { ...t, [key]: { ...g, z: ++zTop.current } };
     });
 
+  function trackGesture(move) {
+    stopGesture.current?.();
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      stopGesture.current = null;
+    };
+    stopGesture.current = end;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
   // drag/resize a tile; a maximized window restores itself first, then follows
   // the cursor from its restored geometry
   function beginTileGesture(e, key, mode) {
@@ -391,20 +479,20 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     e.stopPropagation();
     const cur = tiles[key];
     if (!cur) return;
-    let start = cur;
-    if (cur.max) {
-      start = { ...cur, ...cur.max, max: null };
-      setTiles((t) => ({ ...t, [key]: start }));
-    }
+    const start = cur.max ? { ...cur, ...cur.max, max: null } : cur;
     const sx = e.clientX;
     const sy = e.clientY;
     const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+    let moving = false;
     const move = (ev) => {
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
+      if (!moving && Math.abs(dx) + Math.abs(dy) < 3) return;
+      moving = true;
       setTiles((t) => {
-        const g = t[key];
-        if (!g) return t;
+        const current = t[key];
+        if (!current) return t;
+        const g = current.max ? { ...start, z: current.z } : current;
         if (mode === "move") {
           // keep 80px on screen so a window can always be grabbed back
           return {
@@ -426,12 +514,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
         };
       });
     };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackGesture(move);
   }
 
   function toggleTileMax(key) {
@@ -469,12 +552,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
         x: clamp(start.left + ev.clientX - sx, 80 - start.width, window.innerWidth - 80),
         y: clamp(start.top + ev.clientY - sy, 0, window.innerHeight - 48),
       });
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackGesture(move);
   }
 
   const tileBody = (key, g) => {
@@ -500,7 +578,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       >
         <div
           onPointerDown={(e) => beginTileGesture(e, key, "move")}
-          onDoubleClick={toggleTileMax}
+          onDoubleClick={() => toggleTileMax(key)}
           title="Drag to move · double-click to maximize"
           className="flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-2 active:cursor-grabbing"
         >
@@ -535,20 +613,18 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
             {g.max ? <IconRestore className="h-4 w-4" /> : <IconMaximize className="h-4 w-4" />}
           </button>
         </div>
-        <div className="relative min-h-0 flex-1 bg-deep">
+        <div className="relative min-h-0 flex-1 bg-deep" onDoubleClick={() => toggleTileMax(key)}>
           <video
             autoPlay
             playsInline
-            muted={isMe}
-            onDoubleClick={toggleTileMax}
+            muted
             ref={(el) => {
               if (!el) return;
               if (isMe) {
-                if (localVideo && el.srcObject !== localVideo) el.srcObject = localVideo;
+                if (el.srcObject !== localVideo) el.srcObject = localVideo;
               } else if (entry) {
                 entry.videoEl = el;
-                if (entry.stream.getTracks().length) el.srcObject = entry.stream;
-                wirePlayback(entry);
+                if (el.srcObject !== entry.videoStream) el.srcObject = entry.videoStream;
               }
             }}
             className={

@@ -1,6 +1,9 @@
 /cove
 /cove.exe
+/cove-darwin-*
+/update.key
+/updates/
 /data/
 web/node_modules/
 web/dist/*
-!web/dist/.gitkeep
+!web/dist/.gitkeepgraphify-out/

@@ -4,11 +4,24 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 )
+
+var blobIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+var attachmentTransport = &http.Transport{
+	DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+	IdleConnTimeout:       90 * time.Second,
+	ResponseHeaderTimeout: 10 * time.Second,
+}
 
 const (
 	defaultMaxImage = 25 << 20 // 25 MB
@@ -24,6 +37,9 @@ func (n *Node) blobPath(id string) string {
 
 // blobExists checks the bytes are on disk under the id.
 func (n *Node) blobExists(id string) bool {
+	if !blobIDRe.MatchString(id) {
+		return false
+	}
 	_, err := os.Stat(n.blobPath(id))
 	return err == nil
 }
@@ -68,7 +84,10 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	written, err := io.Copy(dst, io.LimitReader(file, maxSize+1))
-	dst.Close()
+	closeErr := dst.Close()
+	if err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		os.Remove(n.blobPath(id))
 		httpError(w, http.StatusInternalServerError, "server error")
@@ -93,12 +112,12 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 // serveBlob serves stored blobs. Only raster images are served inline;
 // everything else (including SVG/HTML) is a forced download with nosniff.
 func (n *Node) serveBlob(w http.ResponseWriter, r *http.Request) {
-	name := filepath.Base(r.URL.Path) // strip any traversal
-	if name == "." || name == "/" {
+	id := strings.TrimPrefix(r.URL.Path, "/blobs/")
+	if !blobIDRe.MatchString(id) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(filepath.Join(n.blobsDir, name))
+	f, err := os.Open(n.blobPath(id))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -113,23 +132,97 @@ func (n *Node) serveBlob(w http.ResponseWriter, r *http.Request) {
 	head := make([]byte, 512)
 	nRead, _ := io.ReadFull(f, head)
 	f.Seek(0, io.SeekStart)
-	mime := http.DetectContentType(head[:nRead])
+	contentType := http.DetectContentType(head[:nRead])
 
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if inlineMIME(mime) {
-		w.Header().Set("Content-Type", mime)
-	} else {
-		// never hand the browser a content type it might execute
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", `attachment; filename="download"`)
+	setBlobHeaders(w.Header(), contentType, r.URL.Query().Get("name"))
+	http.ServeContent(w, r, id, info.ModTime(), f)
+}
+
+// servePeerAttachment streams a known attachment through the browser's Cove origin.
+func (n *Node) servePeerAttachment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("blob")
+	if !blobIDRe.MatchString(id) {
+		http.NotFound(w, r)
+		return
 	}
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", info.Size()))
-	io.Copy(w, f)
+	msg, err := n.db.messageByID(r.PathValue("message"))
+	if err != nil {
+		log500(w, err)
+		return
+	}
+	if msg == nil || msg.Blob == nil || msg.Blob.ID != id || !channelForUser(msg.ChannelID, n.identity().ID) {
+		http.NotFound(w, r)
+		return
+	}
+	friend, err := n.db.friendByID(msg.SenderID)
+	if err != nil {
+		log500(w, err)
+		return
+	}
+	if friend == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, _, err := net.SplitHostPort(friend.Addr); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	name := r.URL.Query().Get("name")
+	target := url.URL{Scheme: "http", Host: friend.Addr, Path: "/blobs/" + id}
+	if name != "" {
+		target.RawQuery = url.Values{"name": {name}}.Encode()
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
+	if err != nil {
+		http.Error(w, "attachment unavailable", http.StatusBadGateway)
+		return
+	}
+	for _, header := range []string{"Range", "If-Range", "If-Modified-Since", "If-Unmodified-Since"} {
+		if value := r.Header.Get(header); value != "" {
+			req.Header.Set(header, value)
+		}
+	}
+	res, err := attachmentTransport.RoundTrip(req)
+	if err != nil {
+		http.Error(w, "attachment unavailable", http.StatusBadGateway)
+		return
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable, http.StatusPreconditionFailed:
+	case http.StatusNotFound:
+		http.NotFound(w, r)
+		return
+	default:
+		http.Error(w, "attachment unavailable", http.StatusBadGateway)
+		return
+	}
+	for _, header := range []string{"Accept-Ranges", "Content-Length", "Content-Range", "Last-Modified"} {
+		if value := res.Header.Get(header); value != "" {
+			w.Header().Set(header, value)
+		}
+	}
+	setBlobHeaders(w.Header(), res.Header.Get("Content-Type"), name)
+	w.WriteHeader(res.StatusCode)
+	io.Copy(w, res.Body)
+}
+
+func setBlobHeaders(headers http.Header, contentType, name string) {
+	headers.Set("X-Content-Type-Options", "nosniff")
+	if name == "" && inlineMIME(contentType) {
+		headers.Set("Content-Type", contentType)
+	} else {
+		headers.Set("Content-Type", "application/octet-stream")
+		if name == "" || strings.ContainsAny(name, "/\\\r\n\x00") {
+			name = "download"
+		}
+		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	}
 }
 
 func inlineMIME(mime string) bool {
 	switch mime {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon":
 		return true
 	}
 	return false

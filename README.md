@@ -8,7 +8,7 @@ central server. One SQLite file per node; one React SPA embedded in the binary.
 
 ## Build
 
-Requires Go 1.24+ and Node 20+ (Node only for the frontend build).
+Requires Go 1.27.5+ and Node 20.19+ or 22.12+ (Node only for the frontend build).
 
 ```sh
 ./build.sh          # builds web/dist, then the ./cove binary
@@ -38,14 +38,13 @@ cove node listening on :8080 (data: ./data)
 ```
 
 Open that URL once. The app stores the key in the browser and strips it from
-the address bar; from then on just open `http://127.0.0.1:8080`. The key
-gates the UI, API, and WebSocket. Paste it into the app if you open it on a
-different browser or device.
+the address bar. The key gates the UI, API, and WebSocket. Paste it into the
+app if you open it on a different browser or device.
 
-- **Open the UI on `127.0.0.1` or `localhost`.** Browsers only allow mic and
-  camera on secure contexts, and `http://<tailnet-name>` is not one. Calls
-  still work: media flows peer-to-peer between browsers; only the UI is
-  local.
+- Open the UI on `127.0.0.1` for local microphone and camera access. For
+  access from another tailnet device, configure HTTPS on the Cove host with
+  `tailscale serve --bg 8080`. On subsequent launches, Cove prints the
+  HTTPS URL when Serve points to its listener.
 - First run asks for a username (stored locally), then links friends.
 - Data lives in `./data` (SQLite db + `blobs/`). Set `COVE_DATA` to move it.
 - Env vars: `COVE_ADDR` (default `:8080`), `COVE_DATA` (default `./data`),
@@ -62,7 +61,8 @@ cove announces its tailnet DNS name and probes every online tailnet device
 for another cove node (`tailscale status --json`). Friends found this way are
 added automatically — on first run (Scan button) and on every startup. The
 manual "add friend by address" field is the fallback for tailnets where the
-CLI isn't installed.
+CLI isn't installed. Removing a friend keeps your existing history. To
+reconnect with that friend, add their address again.
 
 Once two nodes have each other's address, the node with the lower user id
 dials the other; reconnection is automatic with backoff. Messages, channels,
@@ -70,11 +70,14 @@ call invitations, and WebRTC signaling sync between nodes.
 
 ## How data moves
 
-- **Messages/channels** sync peer-to-peer with per-peer cursors and
-  backfill; ordering assumes your clocks are NTP-synced.
+- **Messages/channels** sync peer-to-peer and catch up after a disconnect.
+  Message timestamps determine the display order. DMs sync directly between
+  their two participants.
+- **Typing indicators** are ephemeral pulses gossiped between peers — never
+  stored, and they fade a few seconds after typing stops.
 - **Images/files** are stored on the node that sent them
-  (`data/blobs/<id>`); friends fetch the bytes from that node when they view
-  the message. If the sender's node is offline, the blob is unavailable
+  (`data/blobs/<id>`); the recipient's Cove node fetches linked friends'
+  attachments for the browser. If the sender's node is offline, the blob is unavailable
   until it comes back. Caps: 25 MB images, 2 GB files.
 - **Calls** are mesh WebRTC (audio-first, 2–5 people): one peer connection
   per participant, signaling through your own node. No STUN needed — the
@@ -110,5 +113,5 @@ systemctl --user daemon-reload && systemctl --user enable --now cove
 cd web && npm run dev   # vite on :5173, proxies /api /blobs /ws to :8080
 ```
 
-Tests: `go test ./...` (two in-process nodes exercise sync, gossip, DM
-filtering, and call signaling).
+After building the frontend, run `go test -race ./...` to check sync, DM
+filtering, and call signaling with in-process peers.

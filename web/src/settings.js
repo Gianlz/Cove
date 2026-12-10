@@ -4,6 +4,7 @@ const KEY = "cove.settings.v1";
 export const DEFAULTS = {
   micId: "", // "" = system default
   camId: "",
+  speakerId: "", // "" = system default output
   threshold: 0.02, // RMS that trips the green talking ring
   noiseSuppression: true,
   echoCancellation: true,

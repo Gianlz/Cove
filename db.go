@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS cursors (
 	peer_id TEXT PRIMARY KEY,
 	cursor TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS sync_positions (
+	peer_id TEXT PRIMARY KEY,
+	position INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS channels (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
@@ -206,6 +210,21 @@ func (d *DB) removeFriend(id string) error {
 	return err
 }
 
+func (d *DB) forgetFriend(id string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES(?, '1') ON CONFLICT(key) DO NOTHING`, "removed_peer:"+id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM friends WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (d *DB) friendByID(id string) (*Friend, error) {
 	f := &Friend{}
 	var online int
@@ -262,7 +281,19 @@ func (d *DB) getCursor(peerID string) string {
 
 func (d *DB) setCursor(peerID, cursor string) {
 	d.Exec(`INSERT INTO cursors(peer_id, cursor) VALUES(?,?)
-		ON CONFLICT(peer_id) DO UPDATE SET cursor=excluded.cursor`, peerID, cursor)
+		ON CONFLICT(peer_id) DO UPDATE SET cursor=max(cursor, excluded.cursor)`, peerID, cursor)
+}
+
+func (d *DB) syncPosition(peerID string) *int64 {
+	var position int64
+	d.QueryRow(`SELECT position FROM sync_positions WHERE peer_id=?`, peerID).Scan(&position)
+	return &position
+}
+
+func (d *DB) saveSyncPosition(peerID string, position int64) error {
+	_, err := d.Exec(`INSERT INTO sync_positions(peer_id, position) VALUES(?,?)
+		ON CONFLICT(peer_id) DO UPDATE SET position=max(position, excluded.position)`, peerID, position)
+	return err
 }
 
 // ---- channels ----
@@ -286,9 +317,18 @@ func dmPair(chID string) (a, b string, ok bool) {
 }
 
 func (d *DB) insertChannel(ch Channel) error {
-	_, err := d.Exec(`INSERT INTO channels(id, name, kind) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING`,
-		ch.ID, ch.Name, ch.Kind)
+	_, err := d.storeChannel(ch)
 	return err
+}
+
+func (d *DB) storeChannel(ch Channel) (bool, error) {
+	res, err := d.Exec(`INSERT INTO channels(id, name, kind) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING`,
+		ch.ID, ch.Name, ch.Kind)
+	if err != nil {
+		return false, err
+	}
+	count, err := res.RowsAffected()
+	return count != 0, err
 }
 
 func (d *DB) channelByID(id string) (*Channel, error) {
@@ -357,14 +397,14 @@ func (d *DB) insertMessage(m Message) (bool, error) {
 
 func scanMessage(row interface {
 	Scan(...any) error
-}) (Message, error) {
+}, prefix ...any) (Message, error) {
 	var (
 		m                                      Message
 		blobID, blobName, blobMIME, blobOrigin sql.NullString
 		blobSize                               sql.NullInt64
 	)
-	err := row.Scan(&m.ID, &m.ChannelID, &m.SenderID, &m.SenderName, &m.Kind, &m.Body, &m.CreatedAt,
-		&blobID, &blobName, &blobSize, &blobMIME, &blobOrigin)
+	err := row.Scan(append(prefix, &m.ID, &m.ChannelID, &m.SenderID, &m.SenderName, &m.Kind, &m.Body, &m.CreatedAt,
+		&blobID, &blobName, &blobSize, &blobMIME, &blobOrigin)...)
 	if err != nil {
 		return Message{}, err
 	}
@@ -405,6 +445,25 @@ func (d *DB) messagesAfter(afterID string, limit int) ([]Message, error) {
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// The messages table is append-only. Row order reflects when this node
+// learned a message, even when its UUID predates the last sync.
+func (d *DB) messagesSince(position int64, limit int) ([]Message, int64, error) {
+	rows, err := d.Query(`SELECT rowid, `+messageCols+` FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?`, position, limit)
+	if err != nil {
+		return nil, position, err
+	}
+	defer rows.Close()
+	var messages []Message
+	for rows.Next() {
+		m, err := scanMessage(rows, &position)
+		if err != nil {
+			return nil, position, err
+		}
+		messages = append(messages, m)
+	}
+	return messages, position, rows.Err()
 }
 
 func (d *DB) listMessages(channelID, beforeID string, limit int) ([]Message, error) {

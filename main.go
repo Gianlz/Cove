@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -39,13 +40,24 @@ func main() {
 		log.Fatal(err)
 	}
 	node.uiKey = uiKey
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
 	node.peers.start()
+	if node.identity().ID != "" {
+		go func() {
+			if _, err := node.scanTailnet(); err != nil {
+				log.Printf("discover: %v", err)
+			}
+		}()
+	}
 
 	log.Printf("cove node listening on %s (data: %s)", addr, dataDir)
 	log.Printf("  announce: %s", announce)
 	log.Printf("  UI key:   %s", uiKey)
-	log.Printf("  open:     http://%s/?key=%s", uiHost(addr), uiKey)
-	log.Fatal(http.ListenAndServe(addr, node.mux()))
+	log.Printf("  open:     %s/?key=%s", uiBaseURL(listener.Addr().(*net.TCPAddr)), uiKey)
+	log.Fatal(http.Serve(listener, node.mux()))
 }
 
 // defaultAnnounce derives the reachable host:port: the tailnet DNS name when
@@ -63,11 +75,15 @@ func defaultAnnounce(addr string) string {
 	return "127.0.0.1:" + port
 }
 
-func uiHost(addr string) string {
-	if strings.HasPrefix(addr, ":") {
-		return "127.0.0.1" + addr
+func uiBaseURL(listener *net.TCPAddr) string {
+	if secure := tailscaleServeURL(listener); secure != "" {
+		return secure
 	}
-	return addr
+	host := listener.IP.String()
+	if listener.IP.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(listener.Port))
 }
 
 func (n *Node) mux() *http.ServeMux {
@@ -76,6 +92,7 @@ func (n *Node) mux() *http.ServeMux {
 	// keyless: tailnet-only endpoints
 	mux.HandleFunc("GET /peer", n.peers.servePeer)
 	mux.HandleFunc("GET /blobs/", n.serveBlob)
+	mux.HandleFunc("GET /attachments/{message}/{blob}", n.servePeerAttachment)
 
 	// key-gated API + UI socket
 	mux.HandleFunc("GET /api/me", n.requireKey(n.me))

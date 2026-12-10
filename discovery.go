@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
+	"net"
+	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // tsPeerInfo mirrors the fields of `tailscale status --json` we care about.
@@ -44,6 +49,69 @@ func tailscaleSelfDNS() (string, error) {
 	return strings.TrimSuffix(st.Self.DNSName, "."), nil
 }
 
+type tsServeStatus struct {
+	TCP map[string]struct {
+		HTTPS bool
+	}
+	Web map[string]struct {
+		Handlers map[string]struct {
+			Proxy string
+		}
+	}
+	AllowFunnel map[string]bool
+}
+
+func tailscaleServeURL(listener *net.TCPAddr) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(ctx, "tailscale", "serve", "status", "--json").Output()
+	if err != nil {
+		return ""
+	}
+	var status tsServeStatus
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return ""
+	}
+	return status.uiURL(listener)
+}
+
+func (s tsServeStatus) uiURL(listener *net.TCPAddr) string {
+	best := ""
+	for authority, server := range s.Web {
+		host, port, err := net.SplitHostPort(authority)
+		if err != nil || !s.TCP[port].HTTPS || s.AllowFunnel[authority] {
+			continue
+		}
+		proxy, err := url.Parse(server.Handlers["/"].Proxy)
+		if err != nil || proxy.Scheme != "http" || (proxy.Path != "" && proxy.Path != "/") {
+			continue
+		}
+		targetPort := proxy.Port()
+		if targetPort == "" {
+			targetPort = "80"
+		}
+		targetHost := proxy.Hostname()
+		targetIP := net.ParseIP(targetHost)
+		localTarget := targetIP.IsLoopback() || targetHost == "localhost"
+		matchesHost := targetIP.Equal(listener.IP) ||
+			(listener.IP.IsUnspecified() && localTarget) ||
+			(listener.IP.IsLoopback() && targetHost == "localhost")
+		if targetPort != strconv.Itoa(listener.Port) || !matchesHost {
+			continue
+		}
+		if port == "443" {
+			return "https://" + host
+		}
+		if best == "" || authority < best {
+			best = authority
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return "https://" + best
+}
+
 // tailscalePeers returns the online peer devices on this tailnet. Self is
 // excluded.
 func tailscalePeers() ([]tsPeerInfo, error) {
@@ -79,15 +147,14 @@ func discoverPeerAddr(input string) string {
 	if input == "" {
 		return ""
 	}
-	if strings.Contains(input, ":") {
+	if _, _, err := net.SplitHostPort(input); err == nil {
 		return input
 	}
-	return input + ":" + discoverPort
+	return net.JoinHostPort(strings.Trim(strings.TrimSuffix(input, "."), "[]"), discoverPort)
 }
 
 // scanTailnet scans the tailnet and probes every online device for a cove
-// node. Probing = full hello handshake; anyone who answers is added as a
-// friend (their side auto-adds us the same way). Returns the friends found.
+// node. A successful handshake links the two nodes.
 func (n *Node) scanTailnet() ([]Friend, error) {
 	peers, err := tailscalePeers()
 	if err != nil {
@@ -95,31 +162,17 @@ func (n *Node) scanTailnet() ([]Friend, error) {
 	}
 	added := []Friend{}
 	for _, p := range peers {
-		addr := p.DNSName + ":" + discoverPort
-		c, hello, err := n.peers.dialOnce(addr, "")
+		addr := net.JoinHostPort(p.DNSName, discoverPort)
+		c, _, err := n.peers.dialOnce(addr, "")
 		if err != nil {
 			log.Printf("discover %s: %v", addr, err)
 			continue
 		}
-		c.close() // probes are throwaway; the dial loop or their dial keeps us linked
-		f, err := n.db.friendByID(hello.ID)
-		if err != nil || f == nil {
-			name := hello.Name
-			if name == "" {
-				name = p.HostName
-			}
-			if name == "" {
-				name = "peer"
-			}
-			f = &Friend{ID: hello.ID, Name: name, Addr: addr}
-			n.db.addFriend(*f)
-			n.hub.broadcastUI(map[string]any{"type": "friend.added", "friend": f})
-			added = append(added, *f)
-		} else {
-			added = append(added, *f)
+		if !n.peers.register(c, false) {
+			continue
 		}
-		if n.userID != "" && n.userID < f.ID {
-			n.peers.spawnDialLoop(f.ID)
+		if f, err := n.db.friendByID(c.peerID); err == nil && f != nil {
+			added = append(added, *f)
 		}
 	}
 	return added, nil
