@@ -3,7 +3,10 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"log"
+	"os"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -84,6 +87,30 @@ CREATE INDEX IF NOT EXISTS idx_messages_id ON messages(id);
 `
 
 func openDB(path string) (*DB, error) {
+	db, err := openFresh(path)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := schemaCompatible(db.DB)
+	if err == nil && !ok {
+		// Pre-rewrite database (messages.user_id, INTEGER ids, croc
+		// transfers…). CREATE TABLE IF NOT EXISTS keeps the old tables and
+		// every new query fails, so move the whole thing aside and start
+		// clean. Nothing is deleted.
+		db.Close()
+		aside, qerr := quarantineDB(path)
+		if qerr != nil {
+			return nil, fmt.Errorf("database incompatible and could not be moved aside: %w", qerr)
+		}
+		log.Printf("cove: %s uses an older schema — moved to %s, starting with a fresh database", path, aside)
+		if db, err = openFresh(path); err != nil {
+			return nil, err
+		}
+	}
+	return db, nil
+}
+
+func openFresh(path string) (*DB, error) {
 	sqlDB, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
@@ -92,6 +119,50 @@ func openDB(path string) (*DB, error) {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
 	return &DB{sqlDB}, nil
+}
+
+// schemaCompatible: a messages table without sender_id belongs to the old
+// architecture. No messages table at all means a fresh data dir.
+func schemaCompatible(db *sql.DB) (bool, error) {
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='messages'`).Scan(&n); err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return true, nil
+	}
+	rows, err := db.Query(`PRAGMA table_info(messages)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == "sender_id" {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// quarantineDB renames the db (and its WAL/SHM sidecars) with an .old-<ts>
+// suffix so the next open starts a clean database.
+func quarantineDB(path string) (string, error) {
+	aside := fmt.Sprintf("%s.old-%d", path, time.Now().Unix())
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		src := path + suffix
+		if _, err := os.Stat(src); err == nil {
+			if err := os.Rename(src, aside+suffix); err != nil {
+				return aside, err
+			}
+		}
+	}
+	return aside, nil
 }
 
 // ---- meta / identity ----

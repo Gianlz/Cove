@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -234,5 +235,75 @@ func TestEmptyListsAreNeverNil(t *testing.T) {
 	}
 	if after, err := db.messagesAfter("", 50); err != nil || after == nil {
 		t.Errorf("messagesAfter: %v %v", after, err)
+	}
+}
+
+func TestOpenDBQuarantinesOldSchema(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cove.db")
+
+	// a pre-rewrite database: messages keyed by user_id, no sender_id
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, user_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'text', body TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO meta(key,value) VALUES('user_name','legacy')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	db, err := openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// the fresh database works: a message round-trips
+	m := Message{ID: newID(), ChannelID: "c1", SenderID: "u1", SenderName: "alice", Kind: "text", Body: "hi", CreatedAt: 1}
+	if _, err := db.insertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := db.listMessages("c1", "", 10)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("history after quarantine: %v %v", msgs, err)
+	}
+
+	// old data is preserved beside the fresh db, not deleted
+	matches, _ := filepath.Glob(path + ".old-*")
+	if len(matches) != 1 {
+		t.Fatalf("expected one quarantined file, got %v", matches)
+	}
+}
+
+func TestOpenDBFreshIsStable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cove.db")
+	db, err := openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.metaSet("k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	// reopening a current-schema db must not quarantine or lose data
+	db2, err := openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	if got := db2.metaGet("k"); got != "v" {
+		t.Fatalf("meta lost across reopen: %q", got)
+	}
+	matches, _ := filepath.Glob(path + ".old-*")
+	if len(matches) != 0 {
+		t.Fatalf("fresh db was quarantined: %v", matches)
 	}
 }
