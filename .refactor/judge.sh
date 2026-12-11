@@ -20,3 +20,7 @@ $T/harness $T/cove-new $OLD | diff .refactor/golden/e2e-transcript.txt - && echo
 if [ -n "$PW" ]; then
   node .refactor/ui/ui-judge.mjs $T/cove-new $T/cove-new | diff .refactor/golden/ui-transcript.txt - && echo "ui new+new identical"
 fi
+# static check of web (undefined identifiers / unused vars / hooks rules): eslint config lives in $PW (not a repo dependency)
+if [ -n "$PW" ]; then
+  (cd web && $PW/node_modules/.bin/eslint -c $PW/eslint.config.mjs src 2>&1 | grep -E " error " | grep -v "lib/api.js" ; true)
+fi
