@@ -1,9 +1,4 @@
-/cove
-/cove.exe
-/cove-darwin-*
-/cove-linux-*
-/update.key
-/updates/
+/release/
 /data/
 web/node_modules/
 web/dist/*

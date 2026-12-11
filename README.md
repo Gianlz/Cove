@@ -11,20 +11,20 @@ central server. One SQLite file per node; one React SPA embedded in the binary.
 Requires Go 1.27.5+ and Node 20.19+ or 22.12+ (Node only for the frontend build).
 
 ```sh
-./build.sh          # host binary ./cove (also: linux | windows | macos | all)
+./build.sh          # host binary in release/ (also: linux | windows | macos | all)
 ```
 
 Or manually:
 
 ```sh
 cd web && npm install && npm run build && cd ..
-go build -o cove .
+go build -o release/cove .
 ```
 
 ## Run
 
 ```sh
-./cove
+./release/cove
 ```
 
 The log prints your announce address, your **UI key**, and a ready-to-open
@@ -94,7 +94,7 @@ Description=cove chat node
 After=network.target tailscaled.service
 
 [Service]
-ExecStart=%h/Documents/cove/cove
+ExecStart=%h/Documents/cove/release/cove
 Environment=COVE_DATA=%h/Documents/cove/data
 Restart=on-failure
 
@@ -109,7 +109,7 @@ systemctl --user daemon-reload && systemctl --user enable --now cove
 ## Development
 
 ```sh
-./cove &            # node on :8080
+./release/cove &          # node on :8080
 cd web && npm run dev   # vite on :5173, proxies /api /blobs /ws to :8080
 ```
 

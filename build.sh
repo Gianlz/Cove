@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the React app, then the single cove binary.
-#   ./build.sh            host platform  -> ./cove
+# Binaries are written to ./release/.
+#   ./build.sh            host platform  -> release/cove
 #   ./build.sh linux      linux amd64+arm64
 #   ./build.sh windows    windows amd64
 #   ./build.sh macos      macOS arm64+amd64
@@ -27,16 +28,17 @@ case "$target" in
 esac
 
 ( cd web && npm install && npm run build )
+mkdir -p release
 
 # build <goos> <goarch> <output>; CGO is off so cross-compiles need no C toolchain
 build() {
-  CGO_ENABLED=0 GOOS="$1" GOARCH="$2" go build -o "$3" .
-  echo "built ./$3"
+  CGO_ENABLED=0 GOOS="$1" GOARCH="$2" go build -o "release/$3" .
+  echo "built ./release/$3"
 }
 
 if [ "$target" = host ]; then
-  go build -o cove .
-  echo "built ./cove — run it, then open the URL it prints (includes your UI key)"
+  go build -o release/cove .
+  echo "built ./release/cove — run it, then open the URL it prints (includes your UI key)"
 fi
 if [ "$target" = linux ] || [ "$target" = all ]; then
   build linux amd64 cove-linux-amd64
