@@ -11,7 +11,7 @@ central server. One SQLite file per node; one React SPA embedded in the binary.
 Requires Go 1.27.5+ and Node 20.19+ or 22.12+ (Node only for the frontend build).
 
 ```sh
-./build.sh          # builds web/dist, then the ./cove binary
+./build.sh          # host binary ./cove (also: linux | windows | macos | all)
 ```
 
 Or manually:

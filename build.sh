@@ -1,5 +1,10 @@
 #!/bin/sh
 # Build the React app, then the single cove binary.
+#   ./build.sh            host platform  -> ./cove
+#   ./build.sh linux      linux amd64+arm64
+#   ./build.sh windows    windows amd64
+#   ./build.sh macos      macOS arm64+amd64
+#   ./build.sh all        every target above
 set -e
 cd "$(dirname "$0")"
 
@@ -12,15 +17,35 @@ else
   exit 1
 fi
 
+target="${1:-host}"
+case "$target" in
+  host | linux | windows | macos | all) ;;
+  *)
+    echo "usage: $0 [host|linux|windows|macos|all]" >&2
+    exit 1
+    ;;
+esac
+
 ( cd web && npm install && npm run build )
-if [ "$1" = "windows" ]; then
-  GOOS=windows GOARCH=amd64 go build -o cove.exe .
-  echo "built ./cove.exe — send it to your Windows friend; they run it and open the URL it prints"
-elif [ "$1" = "macos" ]; then
-  GOOS=darwin GOARCH=arm64 go build -o cove-darwin-arm64 .
-  GOOS=darwin GOARCH=amd64 go build -o cove-darwin-amd64 .
-  echo "built ./cove-darwin-arm64 and ./cove-darwin-amd64 — Apple Silicon = arm64, Intel Mac = amd64"
-else
+
+# build <goos> <goarch> <output>; CGO is off so cross-compiles need no C toolchain
+build() {
+  CGO_ENABLED=0 GOOS="$1" GOARCH="$2" go build -o "$3" .
+  echo "built ./$3"
+}
+
+if [ "$target" = host ]; then
   go build -o cove .
   echo "built ./cove — run it, then open the URL it prints (includes your UI key)"
+fi
+if [ "$target" = linux ] || [ "$target" = all ]; then
+  build linux amd64 cove-linux-amd64
+  build linux arm64 cove-linux-arm64
+fi
+if [ "$target" = windows ] || [ "$target" = all ]; then
+  build windows amd64 cove.exe
+fi
+if [ "$target" = macos ] || [ "$target" = all ]; then
+  build darwin arm64 cove-darwin-arm64
+  build darwin amd64 cove-darwin-amd64
 fi
