@@ -7,23 +7,15 @@ import Chat from "./features/chat/Chat";
 import CallPanel from "./features/call/CallPanel";
 import Lightbox from "./features/chat/Lightbox";
 import Settings from "./features/settings/Settings";
+import useMessages from "./state/useMessages";
+import useTyping from "./state/useTyping";
+import { mergeMessages, upsert } from "./lib/collections";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { IconMessageSquare } from "./components/icons";
+import { BootErrorScreen, SplashScreen } from "./components/screens";
 
-const HISTORY_PAGE_SIZE = 100;
 const EMPTY_LIST = [];
 const EMPTY_DRAFT = { text: "", pending: null, uploading: false };
-
-function mergeMessages(existing, incoming) {
-  const byID = new Map(existing.map((msg) => [msg.id, msg]));
-  for (const msg of incoming) byID.set(msg.id, msg);
-  return [...byID.values()].sort((a, b) => a.id.localeCompare(b.id));
-}
-
-function upsert(items, item) {
-  if (!items.some((entry) => entry.id === item.id)) return [...items, item];
-  return items.map((entry) => (entry.id === item.id ? { ...entry, ...item } : entry));
-}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -32,12 +24,11 @@ export default function App() {
   const [channels, setChannels] = useState([]);
   const [friends, setFriends] = useState([]);
   const [activeID, setActiveID] = useState(null);
-  const [messages, setMessages] = useState({}); // channelID -> Message[]
-  const [history, setHistory] = useState({});
   const [drafts, setDrafts] = useState({});
   const [error, setError] = useState("");
   const [bootError, setBootError] = useState("");
-  const [typing, setTyping] = useState({}); // channelID -> { userId -> {name, until} }
+  const { messages, setMessages, history, openTabs, loadHistory } = useMessages();
+  const [typing, setTyping] = useTyping();
   const [connected, setConnected] = useState(false);
   const [lightbox, setLightbox] = useState(null); // { url, name }
   const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
@@ -60,9 +51,6 @@ export default function App() {
   const callRef = useRef(null);
   const callRoomRef = useRef(null);
   const pendingSignals = useRef([]);
-  const historyRequests = useRef(new Set());
-  const historyThrough = useRef({});
-  const openTabs = useRef(new Set());
   const active = channels.find((ch) => ch.id === activeID) || null;
   const callPeers = rosters[callChannel] || EMPTY_LIST;
 
@@ -193,29 +181,6 @@ export default function App() {
     [setCallRoom, upsertFriend],
   );
 
-  // prune expired typing entries once a second; typing pulses are every ~4s
-  // with a 6s TTL, so a stopped typist fades out on their own
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setTyping((prev) => {
-        const now = Date.now();
-        let changed = false;
-        const next = {};
-        for (const [chID, users] of Object.entries(prev)) {
-          const kept = {};
-          for (const [u, e] of Object.entries(users)) {
-            if (e.until > now) kept[u] = e;
-            else changed = true;
-          }
-          if (Object.keys(kept).length > 0) next[chID] = kept;
-          else changed = true;
-        }
-        return changed ? next : prev;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   // one WebSocket per identified user, with reconnect + outbox
   useEffect(() => {
     if (!user) return;
@@ -297,49 +262,6 @@ export default function App() {
     setError("");
   }, []);
 
-  const loadHistory = useCallback(async (id, before) => {
-    if (historyRequests.current.has(id)) return;
-    openTabs.current.add(id);
-    historyRequests.current.add(id);
-    setHistory((prev) => ({ ...prev, [id]: { ...prev[id], loading: true, error: "" } }));
-    try {
-      const fetchPage = (cursor) => {
-        const query = new URLSearchParams({ limit: HISTORY_PAGE_SIZE });
-        if (cursor) query.set("before", cursor);
-        return api(`/api/channels/${encodeURIComponent(id)}/messages?${query}`);
-      };
-      let page = await fetchPage(before);
-      const newest = page.at(-1)?.id;
-      const incoming = [...page];
-      const through = historyThrough.current[id];
-      if (!before && through) {
-        while (page.length === HISTORY_PAGE_SIZE && page[0].id > through) {
-          page = await fetchPage(page[0].id);
-          incoming.push(...page);
-        }
-      }
-      if (!before && newest) historyThrough.current[id] = newest;
-      setMessages((prev) => ({ ...prev, [id]: mergeMessages(prev[id] || [], incoming) }));
-      setHistory((prev) => {
-        const existing = prev[id];
-        const extendsHistory = before || !existing?.oldest || page[0]?.id < existing.oldest;
-        return {
-          ...prev,
-          [id]: {
-            oldest: extendsHistory ? page[0]?.id || existing?.oldest : existing.oldest,
-            more: extendsHistory ? page.length === HISTORY_PAGE_SIZE : existing.more,
-            loading: false,
-            error: "",
-          },
-        };
-      });
-    } catch (err) {
-      setHistory((prev) => ({ ...prev, [id]: { ...prev[id], loading: false, error: err.message } }));
-    } finally {
-      historyRequests.current.delete(id);
-    }
-  }, []);
-
   useEffect(() => {
     if (activeID && connected) loadHistory(activeID);
   }, [activeID, connected, loadHistory]);
@@ -404,31 +326,11 @@ export default function App() {
     setCallRoom(null);
   }, [callChannel, sendEvent, setCallRoom]);
 
-  if (booting) {
-    return (
-      <div className="flex h-full items-center justify-center bg-ink">
-        <span className="fade-in font-ui text-lg font-bold tracking-tight text-bright">
-          cove<span className="text-ok">.</span>
-          <span className="pulse-soft ml-2 inline-block h-2 w-2 rounded-full bg-ok align-middle" />
-        </span>
-      </div>
-    );
-  }
+  if (booting) return <SplashScreen />;
   if (keyRejected || !getKey()) {
     return <KeyGate rejected={keyRejected} />;
   }
-  if (bootError) {
-    return (
-      <main className="flex h-full flex-col items-center justify-center gap-3">
-        <p role="alert" className="text-sm text-bad">
-          {bootError}
-        </p>
-        <button onClick={boot} className="rounded-lg bg-txt px-4 py-2 text-sm text-deep">
-          Try again
-        </button>
-      </main>
-    );
-  }
+  if (bootError) return <BootErrorScreen message={bootError} onRetry={boot} />;
   if (!user) {
     return <Onboarding onDone={boot} />;
   }
