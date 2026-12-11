@@ -1,4 +1,4 @@
-import { IconHash, IconPlus, IconSettings } from "./icons";
+import { IconHash, IconPlus, IconSettings } from "../../components/icons";
 
 const SECTION = "px-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
 

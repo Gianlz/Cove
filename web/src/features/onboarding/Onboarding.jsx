@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { api } from "../api";
-import { IconPlus, IconRadar, IconX } from "./icons";
+import { api } from "../../lib/api";
+import { IconPlus, IconRadar, IconX } from "../../components/icons";
 
 // First-run flow, two steps: pick a username (stored locally on this node),
 // then link friends — auto-discovered over the tailnet, or added by address

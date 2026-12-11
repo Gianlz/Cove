@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getKey, clearKey } from "./api";
-import KeyGate from "./components/KeyGate";
-import Onboarding from "./components/Onboarding";
-import Sidebar from "./components/Sidebar";
-import Chat from "./components/Chat";
-import CallPanel from "./components/CallPanel";
-import Lightbox from "./components/Lightbox";
-import Settings from "./components/Settings";
-import { loadSettings, saveSettings } from "./settings";
+import { api, getKey, clearKey } from "./lib/api";
+import KeyGate from "./features/onboarding/KeyGate";
+import Onboarding from "./features/onboarding/Onboarding";
+import Sidebar from "./features/sidebar/Sidebar";
+import Chat from "./features/chat/Chat";
+import CallPanel from "./features/call/CallPanel";
+import Lightbox from "./features/chat/Lightbox";
+import Settings from "./features/settings/Settings";
+import { loadSettings, saveSettings } from "./lib/settings";
 import { IconMessageSquare } from "./components/icons";
 
 const HISTORY_PAGE_SIZE = 100;

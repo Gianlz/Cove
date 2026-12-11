@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { IconDownload } from "./icons";
+import { IconDownload } from "../../components/icons";
 
 export default function Lightbox({ url, name, onClose }) {
   useEffect(() => {

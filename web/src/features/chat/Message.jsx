@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconDownload, IconFileText } from "./icons";
+import { IconDownload, IconFileText } from "../../components/icons";
 
 function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

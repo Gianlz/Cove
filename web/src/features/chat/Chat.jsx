@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { uploadForm } from "../api";
+import { uploadForm } from "../../lib/api";
 import Message, { fmtSize } from "./Message";
-import { IconArrowDown, IconFileText, IconHash, IconImage, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "./icons";
+import { IconArrowDown, IconFileText, IconHash, IconImage, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "../../components/icons";
 
 const MAX_BODY = 2000;
 const MAX_IMAGE = 25 * 1024 * 1024;

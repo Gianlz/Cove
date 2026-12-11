@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { level, micConstraints } from "../audio";
-import { loadVolumes, saveVolumes } from "../settings";
-import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff, IconVolume, IconVolumeOff } from "./icons";
+import { level, micConstraints } from "../../lib/audio";
+import { loadVolumes, saveVolumes } from "../../lib/settings";
+import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff, IconVolume, IconVolumeOff } from "../../components/icons";
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the

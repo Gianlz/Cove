@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { level, micConstraints } from "../audio";
-import { IconMic, IconMicOff, IconPlus, IconRadar, IconX } from "./icons";
+import { level, micConstraints } from "../../lib/audio";
+import { IconMic, IconMicOff, IconPlus, IconRadar, IconX } from "../../components/icons";
 
 // Audio & video settings: device pickers, a loopback test with a live level
 // meter, mic processing toggles and the talking sensitivity used by calls.

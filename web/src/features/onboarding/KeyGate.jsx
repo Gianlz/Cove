@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, saveKey, clearKey } from "../api";
+import { api, saveKey, clearKey } from "../../lib/api";
 
 // Shown when the browser has no UI key (or the stored one was rejected).
 // The key is printed in the node's terminal on startup; pasting it here
