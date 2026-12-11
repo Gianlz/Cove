@@ -1,4 +1,4 @@
-package main
+package node
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"testing/fstest"
 
 	"cove/internal/ids"
 	"cove/internal/store"
@@ -26,7 +27,7 @@ func TestPeerAttachment(t *testing.T) {
 	if _, err := recipient.db.InsertMessage(msg); err != nil {
 		t.Fatal(err)
 	}
-	mux := recipient.mux()
+	mux := recipient.Mux(fstest.MapFS{})
 	path := "/attachments/" + msg.ID + "/" + id
 	res := httptest.NewRecorder()
 	mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))

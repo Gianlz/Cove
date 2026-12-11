@@ -1,4 +1,4 @@
-package main
+package node
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"cove/internal/store"
@@ -36,13 +37,13 @@ func newTestNode(t *testing.T, name string) *testNode {
 	}
 	t.Cleanup(func() { db.Close() })
 
-	node := newNode(db, blobsDir, "placeholder")
+	node := New(db, blobsDir, "placeholder")
 	node.uiKey = "key-" + name
 	if err := node.setIdentityName(name); err != nil {
 		t.Fatal(err)
 	}
 
-	srv := httptest.NewServer(node.mux())
+	srv := httptest.NewServer(node.Mux(fstest.MapFS{}))
 	t.Cleanup(srv.Close)
 	node.announce = strings.TrimPrefix(srv.URL, "http://")
 

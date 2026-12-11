@@ -1,9 +1,8 @@
-package main
+package node
 
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"regexp"
 )
 
@@ -11,13 +10,6 @@ const maxBodyLen = 2000
 
 var channelNameRe = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9_]{2,20}$`)
-
-func getEnv(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
 
 func jsonDecode(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)

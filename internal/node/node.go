@@ -1,4 +1,4 @@
-package main
+package node
 
 import (
 	"encoding/json"
@@ -28,7 +28,8 @@ type Node struct {
 	callRoom   string
 }
 
-func newNode(db *store.DB, blobsDir, announce string) *Node {
+// New builds a node over an open database and blob directory.
+func New(db *store.DB, blobsDir, announce string) *Node {
 	n := &Node{
 		db:       db,
 		blobsDir: blobsDir,
@@ -57,6 +58,22 @@ func (n *Node) setIdentityName(name string) error {
 	}
 	n.userID, n.userName = id, name
 	return nil
+}
+
+// SetUIKey sets the local UI token that gates the API and UI socket.
+func (n *Node) SetUIKey(key string) { n.uiKey = key }
+
+// Start brings up peer connections and, when an identity exists, scans the
+// tailnet for friends in the background.
+func (n *Node) Start() {
+	n.peers.start()
+	if n.identity().ID != "" {
+		go func() {
+			if _, err := n.scanTailnet(); err != nil {
+				log.Printf("discover: %v", err)
+			}
+		}()
+	}
 }
 
 func (n *Node) identity() MeUser {
