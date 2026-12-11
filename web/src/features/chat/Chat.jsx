@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uploadForm } from "../../lib/api";
 import Message, { fmtSize } from "./Message";
-import { IconArrowDown, IconFileText, IconHash, IconImage, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "../../components/icons";
+import {
+  IconArrowDown,
+  IconFileText,
+  IconHash,
+  IconImage,
+  IconMessageSquare,
+  IconPaperclip,
+  IconPhone,
+  IconX,
+} from "../../components/icons";
 
 const MAX_BODY = 2000;
 const MAX_IMAGE = 25 * 1024 * 1024;
@@ -149,12 +158,13 @@ export default function Chat({
         if (f.size > (isImage(f) ? MAX_IMAGE : MAX_FILE)) skipped++;
         else files.push({ file: namedCopy(f), preview: isImage(f) ? URL.createObjectURL(f) : null });
       }
-      if (skipped) alert(`Skipped ${skipped} file${skipped > 1 ? "s" : ""} over the limit (25 MB for images, 2 GB otherwise)`);
+      if (skipped)
+        alert(`Skipped ${skipped} file${skipped > 1 ? "s" : ""} over the limit (25 MB for images, 2 GB otherwise)`);
       if (!files.length) return;
       setUploadFailed(false);
       onDraftChange({ pending: [...(pending || []), ...files] });
     },
-    [pending, uploading, onDraftChange]
+    [pending, uploading, onDraftChange],
   );
 
   // Ctrl+V anywhere in the app attaches clipboard files — except while typing
@@ -162,8 +172,12 @@ export default function Chat({
   useEffect(() => {
     function onPaste(e) {
       const t = e.target;
-      if (t instanceof HTMLElement && t !== taRef.current &&
-          (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (
+        t instanceof HTMLElement &&
+        t !== taRef.current &&
+        (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)
+      )
+        return;
       const files = e.clipboardData?.files;
       if (!files || !files.length) return; // plain text paste behaves normally
       e.preventDefault();
@@ -311,7 +325,13 @@ export default function Chat({
             onClick={onJoinCall}
             disabled={!connected || inOtherCall}
             className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-ok/30 px-4 font-ui text-sm text-ok transition hover:bg-ok/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-            title={inOtherCall ? "Leave your current call first" : connected ? "Start or join a call in this channel" : "Connect first"}
+            title={
+              inOtherCall
+                ? "Leave your current call first"
+                : connected
+                  ? "Start or join a call in this channel"
+                  : "Connect first"
+            }
           >
             <IconPhone className="h-4 w-4" />
             {callMembers ? "Join call" : "Call"}
@@ -343,7 +363,11 @@ export default function Chat({
         >
           {(history?.more || history?.error) && (
             <div className="text-center">
-              {history.error && <p role="alert" className="text-xs text-bad">{history.error}</p>}
+              {history.error && (
+                <p role="alert" className="text-xs text-bad">
+                  {history.error}
+                </p>
+              )}
               <button
                 disabled={history.loading}
                 className="rounded-lg px-3 py-1 text-xs text-mute hover:bg-pop hover:text-bright disabled:opacity-50"
@@ -445,16 +469,27 @@ export default function Chat({
                     (failed ? "ring-bad/70" : active ? "ring-ok/60" : "ring-line hover:ring-white/20")
                   }
                 >
-                  <img src={entry.preview} alt={entry.file.name} className={"h-full w-full object-cover " + (active ? "opacity-50" : "")} />
+                  <img
+                    src={entry.preview}
+                    alt={entry.file.name}
+                    className={"h-full w-full object-cover " + (active ? "opacity-50" : "")}
+                  />
                   {active && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-deep/60">
                       <span className="font-ui text-xs font-semibold text-bright">{upload.pct}%</span>
                       <div className="mx-2 h-1 overflow-hidden rounded-full bg-white/15">
-                        <div className="h-full rounded-full bg-ok transition-[width] duration-150" style={{ width: `${upload.pct}%` }} />
+                        <div
+                          className="h-full rounded-full bg-ok transition-[width] duration-150"
+                          style={{ width: `${upload.pct}%` }}
+                        />
                       </div>
                     </div>
                   )}
-                  {failed && <div className="absolute inset-x-0 bottom-0 bg-bad/85 py-0.5 text-center font-ui text-xs font-semibold text-deep">failed</div>}
+                  {failed && (
+                    <div className="absolute inset-x-0 bottom-0 bg-bad/85 py-0.5 text-center font-ui text-xs font-semibold text-deep">
+                      failed
+                    </div>
+                  )}
                   {removeBtn}
                 </div>
               ) : (
@@ -471,11 +506,18 @@ export default function Chat({
                     <span className="truncate text-sm text-bright">{entry.file.name}</span>
                   </div>
                   <span className="font-ui text-xs text-mute">
-                    {active ? `${upload.pct}% uploaded` : failed ? "Upload failed — press Retry" : fmtSize(entry.file.size)}
+                    {active
+                      ? `${upload.pct}% uploaded`
+                      : failed
+                        ? "Upload failed — press Retry"
+                        : fmtSize(entry.file.size)}
                   </span>
                   {active && (
                     <div className="absolute inset-x-0 bottom-0 h-1 bg-white/10">
-                      <div className="h-full rounded-full bg-ok transition-[width] duration-150" style={{ width: `${upload.pct}%` }} />
+                      <div
+                        className="h-full rounded-full bg-ok transition-[width] duration-150"
+                        style={{ width: `${upload.pct}%` }}
+                      />
                     </div>
                   )}
                   {removeBtn}

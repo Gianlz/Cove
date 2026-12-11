@@ -40,9 +40,7 @@ export default function KeyGate({ rejected }) {
         <h1 className="text-center font-ui text-2xl font-bold tracking-tight text-bright">
           cove<span className="text-ok">.</span>
         </h1>
-        <p className="mb-6 mt-2 text-center text-sm text-mute">
-          Paste the UI key printed in your node's terminal.
-        </p>
+        <p className="mb-6 mt-2 text-center text-sm text-mute">Paste the UI key printed in your node's terminal.</p>
 
         <input
           className="w-full rounded-lg border border-line bg-pop px-3 py-2 font-ui text-sm text-txt outline-none transition-colors duration-200 placeholder:text-mute focus:border-[rgba(232,232,230,0.35)]"

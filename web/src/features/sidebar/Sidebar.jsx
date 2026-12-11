@@ -12,7 +12,9 @@ const STATUS = {
 // ring-deep punches it out of the avatar so it reads as an overlay.
 const StatusBadge = ({ friend }) => {
   const s = !friend ? STATUS.offline : friend.online ? STATUS.online : friend.tailnet ? STATUS.tailnet : STATUS.offline;
-  return <span title={s.label} className={"absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-deep " + s.cls} />;
+  return (
+    <span title={s.label} className={"absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-deep " + s.cls} />
+  );
 };
 
 export default function Sidebar({

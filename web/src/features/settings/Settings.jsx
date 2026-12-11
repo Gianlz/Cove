@@ -12,10 +12,24 @@ const METER_MAX = 0.2; // RMS span of the meter bar; the threshold marker sits i
 
 function Toggle({ on, onClick, label }) {
   return (
-    <button role="switch" aria-checked={on} onClick={onClick} className="flex w-full items-center justify-between gap-4 py-1 text-left">
+    <button
+      role="switch"
+      aria-checked={on}
+      onClick={onClick}
+      className="flex w-full items-center justify-between gap-4 py-1 text-left"
+    >
       <span className="text-sm text-dim">{label}</span>
-      <span className={"relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 " + (on ? "bg-ok/60" : "bg-line")}>
-        <span className={"absolute left-1 top-1 h-4 w-4 rounded-full bg-bright transition-transform duration-200 " + (on ? "translate-x-4" : "")} />
+      <span
+        className={
+          "relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 " + (on ? "bg-ok/60" : "bg-line")
+        }
+      >
+        <span
+          className={
+            "absolute left-1 top-1 h-4 w-4 rounded-full bg-bright transition-transform duration-200 " +
+            (on ? "translate-x-4" : "")
+          }
+        />
       </span>
     </button>
   );
@@ -51,7 +65,8 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
       setErr("Microphone access requires localhost or HTTPS");
       return;
     }
-    devices.getUserMedia({ audio: micConstraints(settings) })
+    devices
+      .getUserMedia({ audio: micConstraints(settings) })
       .then(async (stream) => {
         if (dead) {
           stream.getTracks().forEach((t) => t.stop());
@@ -74,9 +89,21 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
         // labels only appear once permission is granted
         const devs = await devices.enumerateDevices();
         if (dead) return;
-        setMics(devs.filter((d) => d.kind === "audioinput").map(({ deviceId, label }) => ({ deviceId, label: label || "Microphone" })));
-        setCams(devs.filter((d) => d.kind === "videoinput").map(({ deviceId, label }) => ({ deviceId, label: label || "Camera" })));
-        setSpks(devs.filter((d) => d.kind === "audiooutput").map(({ deviceId, label }) => ({ deviceId, label: label || "Speaker" })));
+        setMics(
+          devs
+            .filter((d) => d.kind === "audioinput")
+            .map(({ deviceId, label }) => ({ deviceId, label: label || "Microphone" })),
+        );
+        setCams(
+          devs
+            .filter((d) => d.kind === "videoinput")
+            .map(({ deviceId, label }) => ({ deviceId, label: label || "Camera" })),
+        );
+        setSpks(
+          devs
+            .filter((d) => d.kind === "audiooutput")
+            .map(({ deviceId, label }) => ({ deviceId, label: label || "Speaker" })),
+        );
       })
       .catch((e) => {
         if (!dead) setErr("Microphone unavailable: " + e.message);
@@ -99,7 +126,7 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
       t.stream.getTracks().forEach((x) => x.stop());
       t.ctx.close().catch(() => {});
     },
-    []
+    [],
   );
 
   // live meter, same cadence as the call panel's talking detector
@@ -137,7 +164,11 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
   }
 
   const select = (value, list, onPick) => (
-    <select value={value} onChange={(e) => onPick(e.target.value)} className="h-8 w-full rounded-lg border border-line bg-pop px-2 text-sm text-txt">
+    <select
+      value={value}
+      onChange={(e) => onPick(e.target.value)}
+      className="h-8 w-full rounded-lg border border-line bg-pop px-2 text-sm text-txt"
+    >
       <option value="">System default</option>
       {value && !list.some((d) => d.deviceId === value) && <option value={value}>Previously used device</option>}
       {list.map((d) => (
@@ -198,20 +229,38 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
                 {monitor ? <IconMic className="h-4 w-4" /> : <IconMicOff className="h-4 w-4" />}
               </button>
               <div className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-deep">
-                <div className={"h-full rounded-full transition-[width] duration-100 " + (hot ? "bg-bad" : "bg-ok")} style={{ width: pct + "%" }} />
+                <div
+                  className={"h-full rounded-full transition-[width] duration-100 " + (hot ? "bg-bad" : "bg-ok")}
+                  style={{ width: pct + "%" }}
+                />
                 <div className="absolute inset-y-0 w-px bg-warn" style={{ left: markerPct + "%" }} />
               </div>
             </div>
             <p className="mt-1 text-xs text-faint">
-              {err || (monitor ? "Loopback on — use headphones. The amber marker is your sensitivity threshold." : "Loopback muted — the meter still shows your level.")}
+              {err ||
+                (monitor
+                  ? "Loopback on — use headphones. The amber marker is your sensitivity threshold."
+                  : "Loopback muted — the meter still shows your level.")}
             </p>
           </section>
 
           <section>
             <div className={SECTION}>Audio processing</div>
-            <Toggle on={settings.noiseSuppression} label="Noise suppression" onClick={() => onChange({ noiseSuppression: !settings.noiseSuppression })} />
-            <Toggle on={settings.echoCancellation} label="Echo cancellation" onClick={() => onChange({ echoCancellation: !settings.echoCancellation })} />
-            <Toggle on={settings.autoGainControl} label="Automatic gain control" onClick={() => onChange({ autoGainControl: !settings.autoGainControl })} />
+            <Toggle
+              on={settings.noiseSuppression}
+              label="Noise suppression"
+              onClick={() => onChange({ noiseSuppression: !settings.noiseSuppression })}
+            />
+            <Toggle
+              on={settings.echoCancellation}
+              label="Echo cancellation"
+              onClick={() => onChange({ echoCancellation: !settings.echoCancellation })}
+            />
+            <Toggle
+              on={settings.autoGainControl}
+              label="Automatic gain control"
+              onClick={() => onChange({ autoGainControl: !settings.autoGainControl })}
+            />
           </section>
 
           <section>
@@ -235,7 +284,9 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
           <section>
             <div className={SECTION}>Peers</div>
             <div className="flex flex-col gap-1">
-              {friends.length === 0 && <p className="py-1 text-xs text-faint">No friends yet — scan the tailnet or add one by address.</p>}
+              {friends.length === 0 && (
+                <p className="py-1 text-xs text-faint">No friends yet — scan the tailnet or add one by address.</p>
+              )}
               {friends.map((f) => (
                 <div key={f.id} className="flex items-center gap-2">
                   <span className={"h-2 w-2 shrink-0 rounded-full " + (f.online ? "bg-ok" : "bg-line")} />

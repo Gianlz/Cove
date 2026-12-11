@@ -1,7 +1,18 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { level, micConstraints } from "../../lib/audio";
 import { loadVolumes, saveVolumes } from "../../lib/settings";
-import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff, IconVolume, IconVolumeOff } from "../../components/icons";
+import {
+  IconMaximize,
+  IconMic,
+  IconMicOff,
+  IconMonitor,
+  IconPhoneOff,
+  IconRestore,
+  IconVideo,
+  IconVideoOff,
+  IconVolume,
+  IconVolumeOff,
+} from "../../components/icons";
 
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
@@ -58,7 +69,8 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     if (!audioCtx.current) {
       audioCtx.current = new AudioContext();
       // route call audio to the chosen output device (Chrome 110+; system default elsewhere)
-      if (audioCtx.current.setSinkId && settings.speakerId) audioCtx.current.setSinkId(settings.speakerId).catch(() => {});
+      if (audioCtx.current.setSinkId && settings.speakerId)
+        audioCtx.current.setSinkId(settings.speakerId).catch(() => {});
     }
     audioCtx.current.resume().catch(() => {});
     const src = audioCtx.current.createMediaStreamSource(stream);
@@ -285,7 +297,8 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     if (!devices?.getUserMedia) {
       setErr("Microphone access requires localhost or HTTPS");
     } else {
-      devices.getUserMedia({ audio: micConstraints(settings) })
+      devices
+        .getUserMedia({ audio: micConstraints(settings) })
         .then((stream) => {
           if (!mounted.current) {
             stream.getTracks().forEach((t) => t.stop());
@@ -608,7 +621,11 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
           title="Drag to move · double-click to maximize"
           className="flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-2 active:cursor-grabbing"
         >
-          <span className={"h-2 w-2 shrink-0 rounded-full " + (isMe && !ready ? "bg-warn" : "bg-ok") + (talking ? " pulse-soft" : "")} />
+          <span
+            className={
+              "h-2 w-2 shrink-0 rounded-full " + (isMe && !ready ? "bg-warn" : "bg-ok") + (talking ? " pulse-soft" : "")
+            }
+          />
           <span className="truncate font-ui text-xs font-semibold text-bright">{name}</span>
           {isMe && !micOn && <IconMicOff className="h-3 w-3 shrink-0 text-bad" />}
           {screen && <IconMonitor className="h-3 w-3 shrink-0 text-ok" />}
@@ -625,7 +642,10 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               title={muted ? "Participant audio (muted)" : "Participant audio"}
               aria-label={muted ? `Audio for ${name} (muted)` : `Audio for ${name}`}
               aria-expanded={volOpen === p.id}
-              className={"flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/[0.06] " + (muted ? "text-bad" : "text-mute hover:text-bright")}
+              className={
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/[0.06] " +
+                (muted ? "text-bad" : "text-mute hover:text-bright")
+              }
             >
               {muted ? <IconVolumeOff className="h-4 w-4" /> : <IconVolume className="h-4 w-4" />}
             </button>
@@ -667,9 +687,18 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
             </div>
           )}
           {/* resize zones: right edge, bottom edge, corner (with a subtle grip) */}
-          <div onPointerDown={(e) => beginTileGesture(e, key, "e")} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize touch-none" />
-          <div onPointerDown={(e) => beginTileGesture(e, key, "s")} className="absolute inset-x-0 bottom-0 z-10 h-2 cursor-ns-resize touch-none" />
-          <div onPointerDown={(e) => beginTileGesture(e, key, "se")} className="absolute bottom-0 right-0 z-20 flex h-4 w-4 cursor-nwse-resize touch-none items-end justify-end">
+          <div
+            onPointerDown={(e) => beginTileGesture(e, key, "e")}
+            className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize touch-none"
+          />
+          <div
+            onPointerDown={(e) => beginTileGesture(e, key, "s")}
+            className="absolute inset-x-0 bottom-0 z-10 h-2 cursor-ns-resize touch-none"
+          />
+          <div
+            onPointerDown={(e) => beginTileGesture(e, key, "se")}
+            className="absolute bottom-0 right-0 z-20 flex h-4 w-4 cursor-nwse-resize touch-none items-end justify-end"
+          >
             <span aria-hidden="true" className="m-1 h-2 w-2 border-b border-r border-white/25" />
           </div>
         </div>
@@ -714,7 +743,11 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               aria-label={mutedPeers.has(volOpen) ? `Unmute ${volumePeer.name}` : `Mute ${volumePeer.name}`}
               className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left font-ui text-xs text-bright hover:bg-white/[0.08]"
             >
-              {mutedPeers.has(volOpen) ? <IconVolumeOff className="h-4 w-4 text-bad" /> : <IconVolume className="h-4 w-4 text-mute" />}
+              {mutedPeers.has(volOpen) ? (
+                <IconVolumeOff className="h-4 w-4 text-bad" />
+              ) : (
+                <IconVolume className="h-4 w-4 text-mute" />
+              )}
               {mutedPeers.has(volOpen) ? "Unmute" : "Mute"}
             </button>
             <div className="flex items-center gap-2">
@@ -728,7 +761,9 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
                 aria-label={`Volume for ${volumePeer.name}`}
                 className="min-w-0 flex-1 accent-ok"
               />
-              <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">{Math.round((volumes[volOpen] ?? 1) * 100)}%</span>
+              <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">
+                {Math.round((volumes[volOpen] ?? 1) * 100)}%
+              </span>
             </div>
           </div>
         </>
@@ -753,7 +788,10 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
         </div>
 
         {err && (
-          <div className="mb-3 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad" role="alert">
+          <div
+            className="mb-3 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 font-ui text-xs text-bad"
+            role="alert"
+          >
             {err}
           </div>
         )}
@@ -772,9 +810,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
               className={
                 "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-                (micOn
-                  ? "text-dim hover:bg-white/[0.08] hover:text-bright"
-                  : "bg-bad/15 text-bad hover:bg-bad/25")
+                (micOn ? "text-dim hover:bg-white/[0.08] hover:text-bright" : "bg-bad/15 text-bad hover:bg-bad/25")
               }
             >
               {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
@@ -796,9 +832,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               aria-label={camOn ? "Turn camera off" : "Turn camera on"}
               className={
                 "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-                (camOn
-                  ? "bg-line text-bright hover:bg-white/[0.1]"
-                  : "text-mute hover:bg-white/[0.06] hover:text-dim")
+                (camOn ? "bg-line text-bright hover:bg-white/[0.1]" : "text-mute hover:bg-white/[0.06] hover:text-dim")
               }
             >
               {camOn ? <IconVideo className="h-5 w-5" /> : <IconVideoOff className="h-5 w-5" />}
@@ -809,9 +843,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               aria-label={sharing ? "Stop screen share" : "Share screen"}
               className={
                 "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
-                (sharing
-                  ? "bg-ok/15 text-ok hover:bg-ok/25"
-                  : "text-mute hover:bg-white/[0.06] hover:text-dim")
+                (sharing ? "bg-ok/15 text-ok hover:bg-ok/25" : "text-mute hover:bg-white/[0.06] hover:text-dim")
               }
             >
               <IconMonitor className="h-5 w-5" />

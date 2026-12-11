@@ -174,7 +174,10 @@ export default function App() {
           setRosters((prev) => ({ ...prev, [evt.channel_id]: upsert(prev[evt.channel_id] || [], evt.peer) }));
           break;
         case "call.peer-left":
-          setRosters((prev) => ({ ...prev, [evt.channel_id]: (prev[evt.channel_id] || []).filter((x) => x.id !== evt.user_id) }));
+          setRosters((prev) => ({
+            ...prev,
+            [evt.channel_id]: (prev[evt.channel_id] || []).filter((x) => x.id !== evt.user_id),
+          }));
           break;
         case "call.signal":
           if (callRoomRef.current && (!evt.channel_id || evt.channel_id === callRoomRef.current)) {
@@ -187,7 +190,7 @@ export default function App() {
           break;
       }
     },
-    [setCallRoom, upsertFriend]
+    [setCallRoom, upsertFriend],
   );
 
   // prune expired typing entries once a second; typing pulses are every ~4s
@@ -249,7 +252,9 @@ export default function App() {
           .catch((err) => {
             if (wsRef.current === ws) setError(err.message);
           })
-          .finally(() => { friendChanges = null; });
+          .finally(() => {
+            friendChanges = null;
+          });
       };
       ws.onmessage = (e) => {
         if (wsRef.current !== ws) return;
@@ -355,20 +360,26 @@ export default function App() {
     }
   }, [openChannel]);
 
-  const openDM = useCallback(async (other) => {
-    try {
-      const ch = await api("/api/dm", { method: "POST", body: { user_id: other.id } });
-      setChannels((prev) => upsert(prev, ch));
-      openChannel(ch);
-    } catch (e) {
-      alert(e.message);
-    }
-  }, [openChannel]);
+  const openDM = useCallback(
+    async (other) => {
+      try {
+        const ch = await api("/api/dm", { method: "POST", body: { user_id: other.id } });
+        setChannels((prev) => upsert(prev, ch));
+        openChannel(ch);
+      } catch (e) {
+        alert(e.message);
+      }
+    },
+    [openChannel],
+  );
 
-  const addFriend = useCallback(async (addr) => {
-    const f = await api("/api/friends", { method: "POST", body: { addr } });
-    upsertFriend(f);
-  }, [upsertFriend]);
+  const addFriend = useCallback(
+    async (addr) => {
+      const f = await api("/api/friends", { method: "POST", body: { addr } });
+      upsertFriend(f);
+    },
+    [upsertFriend],
+  );
 
   const removeFriend = useCallback(async (id) => {
     await api(`/api/friends/${id}`, { method: "DELETE" });
@@ -409,8 +420,12 @@ export default function App() {
   if (bootError) {
     return (
       <main className="flex h-full flex-col items-center justify-center gap-3">
-        <p role="alert" className="text-sm text-bad">{bootError}</p>
-        <button onClick={boot} className="rounded-lg bg-txt px-4 py-2 text-sm text-deep">Try again</button>
+        <p role="alert" className="text-sm text-bad">
+          {bootError}
+        </p>
+        <button onClick={boot} className="rounded-lg bg-txt px-4 py-2 text-sm text-deep">
+          Try again
+        </button>
       </main>
     );
   }

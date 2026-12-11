@@ -20,11 +20,14 @@ export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox 
   const localBlob = `/blobs/${blob?.id}`;
   let url = localBlob;
   if (!isOwn && blob) {
-    url = !peerAddr && origin && location.protocol === "http:"
-      ? `http://${origin}${localBlob}`
-      : `/attachments/${msg.id}/${blob.id}`;
+    url =
+      !peerAddr && origin && location.protocol === "http:"
+        ? `http://${origin}${localBlob}`
+        : `/attachments/${msg.id}/${blob.id}`;
   }
-  const image = msg.kind === "image" && ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon"].includes(blob?.mime);
+  const image =
+    msg.kind === "image" &&
+    ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon"].includes(blob?.mime);
 
   return (
     <div className={"msg-in group relative flex gap-3 " + (grouped ? "mt-0.5" : "mt-4")}>
@@ -54,11 +57,21 @@ export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox 
 
         {image && (
           <div>
-            {msg.body && <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
+            {msg.body && (
+              <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
+            )}
             {failedURL === url ? (
               <div className="max-w-md rounded-xl border border-line bg-card px-3 py-2 text-xs text-mute">
                 Image unavailable.{" "}
-                <button className="underline hover:text-bright" onClick={() => { setFailedURL(null); setLoaded(false); }}>Try again</button>
+                <button
+                  className="underline hover:text-bright"
+                  onClick={() => {
+                    setFailedURL(null);
+                    setLoaded(false);
+                  }}
+                >
+                  Try again
+                </button>
               </div>
             ) : (
               <>
@@ -70,7 +83,10 @@ export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox 
                   onError={() => setFailedURL(url)}
                   onLoad={() => setLoaded(true)}
                   onClick={() => onOpenLightbox(url, blob.name)}
-                  className={"max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/10 transition hover:ring-white/20 " + (loaded ? "fade-in" : "hidden")}
+                  className={
+                    "max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/10 transition hover:ring-white/20 " +
+                    (loaded ? "fade-in" : "hidden")
+                  }
                 />
               </>
             )}
@@ -79,7 +95,9 @@ export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox 
 
         {!image && blob && (
           <>
-            {msg.body && <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>}
+            {msg.body && (
+              <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
+            )}
             <div className="max-w-md rounded-xl border border-line bg-card p-3">
               <div className="flex items-center gap-2">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pop text-dim">

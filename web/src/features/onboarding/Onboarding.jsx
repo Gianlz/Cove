@@ -104,7 +104,10 @@ export default function Onboarding({ onDone }) {
               maxLength={20}
             />
             {error && (
-              <div className="mb-4 mt-4 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-sm text-bad" role="alert">
+              <div
+                className="mb-4 mt-4 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-sm text-bad"
+                role="alert"
+              >
                 {error}
               </div>
             )}
