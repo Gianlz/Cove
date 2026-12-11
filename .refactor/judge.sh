@@ -16,3 +16,7 @@ go build -o $T/harness ./.refactor/harness
 $T/harness $T/cove-new $T/cove-new | diff .refactor/golden/e2e-transcript.txt - && echo "e2e new+new identical"
 $T/harness $OLD $T/cove-new | diff .refactor/golden/e2e-transcript.txt - && echo "e2e old+new identical"
 $T/harness $T/cove-new $OLD | diff .refactor/golden/e2e-transcript.txt - && echo "e2e new+old identical"
+# UI judge (needs playwright dir in $PW): old+old golden vs new+new and mixed
+if [ -n "$PW" ]; then
+  node .refactor/ui/ui-judge.mjs $T/cove-new $T/cove-new | diff .refactor/golden/ui-transcript.txt - && echo "ui new+new identical"
+fi
