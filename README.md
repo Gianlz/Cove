@@ -115,3 +115,16 @@ cd web && npm run dev   # vite on :5173, proxies /api /blobs /ws to :8080
 
 After building the frontend, run `go test -race ./...` to check sync, DM
 filtering, and call signaling with in-process peers.
+
+## Layout
+
+```
+main.go                  startup wiring: env, embedded UI, listener
+internal/node/           node core: HTTP API, UI websocket, peer sync, calls, blobs
+internal/store/          SQLite persistence and the shared models
+internal/tailscale/      tailscale CLI wrappers (status, peers, serve URL)
+internal/ids/            UUIDv7 and random-hex id helpers
+web/src/                 React app: App.jsx, lib/ (api, audio, settings),
+                         features/<chat|call|onboarding|settings|sidebar>/,
+                         components/icons.jsx
+```
