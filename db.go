@@ -19,7 +19,10 @@ type Friend struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Addr   string `json:"addr"`
-	Online bool   `json:"online"`
+	Online bool   `json:"online"` // running the cove app right now
+	// Tailnet is not stored: the API fills it from live `tailscale status`
+	// (device reachable on the tailnet, cove app maybe closed).
+	Tailnet bool `json:"tailnet"`
 }
 
 type Channel struct {

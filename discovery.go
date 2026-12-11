@@ -141,6 +141,43 @@ func parseTailscalePeers(st *tsStatus) []tsPeerInfo {
 	return peers
 }
 
+// tailnetOnlineHosts returns the set of hostnames and IPs of devices
+// currently online on the tailnet, for presence checks. nil when the
+// tailscale CLI isn't available.
+func tailnetOnlineHosts() map[string]bool {
+	st, err := tailscaleStatus()
+	if err != nil {
+		return nil
+	}
+	hosts := map[string]bool{}
+	for _, p := range st.Peer {
+		if !p.Online {
+			continue
+		}
+		if h := strings.TrimSuffix(p.DNSName, "."); h != "" {
+			hosts[strings.ToLower(h)] = true
+		}
+		for _, ip := range p.TailscaleIPs {
+			hosts[ip] = true
+		}
+	}
+	return hosts
+}
+
+// tailnetOnlineAddr reports whether a friend's announce address belongs to a
+// device currently online on the tailnet.
+func tailnetOnlineAddr(addr string, hosts map[string]bool) bool {
+	if len(hosts) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	return hosts[strings.ToLower(host)]
+}
+
 // discoverPeerAddr turns a manual "add friend" input into host:port.
 func discoverPeerAddr(input string) string {
 	input = strings.TrimSpace(input)

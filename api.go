@@ -58,6 +58,10 @@ func (n *Node) listFriends(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
+	hosts := tailnetOnlineHosts()
+	for i := range friends {
+		friends[i].Tailnet = tailnetOnlineAddr(friends[i].Addr, hosts)
+	}
 	writeJSON(w, http.StatusOK, friends)
 }
 

@@ -2,9 +2,18 @@ import { IconHash, IconPlus, IconSettings } from "./icons";
 
 const SECTION = "px-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
 
-const Dot = ({ on }) => (
-  <span className={"h-2 w-2 shrink-0 rounded-full " + (on ? "bg-ok" : "bg-line")} title={on ? "online" : "offline"} />
-);
+const STATUS = {
+  online: { cls: "bg-ok", label: "online — in cove" },
+  tailnet: { cls: "bg-warn", label: "on the tailnet — not in cove" },
+  offline: { cls: "bg-mute", label: "offline" },
+};
+
+// Discord-style presence: a dot cut into the avatar's bottom-right corner.
+// ring-deep punches it out of the avatar so it reads as an overlay.
+const StatusBadge = ({ friend }) => {
+  const s = !friend ? STATUS.offline : friend.online ? STATUS.online : friend.tailnet ? STATUS.tailnet : STATUS.offline;
+  return <span title={s.label} className={"absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-deep " + s.cls} />;
+};
 
 export default function Sidebar({
   me,
@@ -38,14 +47,14 @@ export default function Sidebar({
         }
       >
         {ch.kind === "dm" ? (
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
+          <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
             {name[0].toUpperCase()}
+            <StatusBadge friend={friend} />
           </span>
         ) : (
           <IconHash className="h-4 w-4 shrink-0 text-faint" />
         )}
         <span className="truncate">{name}</span>
-        {ch.kind === "dm" && <span className="ml-auto"><Dot on={friend?.online} /></span>}
       </button>
     );
   };
@@ -89,13 +98,11 @@ export default function Sidebar({
                   onClick={() => onOpenDM(f)}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-mute transition-colors duration-150 hover:bg-white/[0.06] hover:text-dim"
                 >
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
+                  <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
                     {f.name[0].toUpperCase()}
+                    <StatusBadge friend={f} />
                   </span>
                   <span className="truncate">{f.name}</span>
-                  <span className="ml-auto">
-                    <Dot on={f.online} />
-                  </span>
                 </button>
               ))}
             </div>
