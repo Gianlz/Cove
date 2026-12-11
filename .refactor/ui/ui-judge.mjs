@@ -82,7 +82,7 @@ try {
   await new Promise((r) => setTimeout(r, 800));
 
   browser = await chromium.launch({
-    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--auto-select-desktop-capture-source=Entire screen"],
   });
   const mk = async (n) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone", "camera"] });
@@ -168,6 +168,46 @@ try {
   await a.page.getByLabel("Maximize").first().click();
   await snap(a.page, "A maximized tile");
   await a.page.getByLabel("Restore size").first().click();
+  // floating-window gestures, volume popover, dock drag, screen share
+  const drag = async (page, loc, dx, dy) => {
+    const box = await loc.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  const headers = a.page.locator('[title="Drag to move · double-click to maximize"]');
+  await drag(a.page, headers.nth(1), -260, 140);
+  await snap(a.page, "A dragged peer tile");
+  await drag(a.page, a.page.locator(".cursor-nwse-resize").nth(1), 60, 40);
+  await snap(a.page, "A resized peer tile");
+  await drag(a.page, a.page.locator(".cursor-ew-resize").nth(0), -30, 0);
+  await drag(a.page, a.page.locator(".cursor-ns-resize").nth(0), 0, 20);
+  await snap(a.page, "A edge-resized self tile");
+  await headers.nth(0).dblclick();
+  await snap(a.page, "A dblclick maximize");
+  await headers.nth(0).dblclick();
+  await snap(a.page, "A restored after dblclick");
+  await a.page.getByLabel("Audio for bob").dispatchEvent("click");
+  await snap(a.page, "A volume popover");
+  await a.page.getByLabel("Volume for bob").fill("1.5");
+  await snap(a.page, "A volume 150");
+  await a.page.getByLabel("Mute bob").click();
+  await snap(a.page, "A peer muted");
+  await a.page.keyboard.press("Escape");
+  await snap(a.page, "A popover closed");
+  await drag(a.page, a.page.locator('[title="Drag to move the dock"]'), 200, -150);
+  await snap(a.page, "A dock dragged");
+  await a.page.getByLabel("Share screen").click();
+  await a.page.waitForTimeout(1500);
+  await snap(a.page, "A screen share attempt");
+  await b.page.waitForTimeout(500);
+  await snap(b.page, "B during A share attempt");
+  const stop = a.page.getByLabel("Stop screen share");
+  if (await stop.count()) await stop.click();
+  await snap(a.page, "A after share");
   await a.page.getByLabel("Mute everyone").click();
   await snap(a.page, "A all muted");
   await a.page.getByLabel("Leave call").click();
