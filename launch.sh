@@ -54,4 +54,18 @@ if [ "$obs" = 1 ]; then
 fi
 
 echo "==> starting cove (logs: $LOG_DIR/cove.log, metrics: $METRICS)"
-COVE_LOG_FILE="$LOG_DIR/cove.log" COVE_METRICS_ADDR="$METRICS" ./release/cove
+# Cove's banner carries the UI key in the "open:" URL. Open that exact URL in
+# the browser (so a stale/rejected key in the tab gets replaced) while still
+# showing the banner here.
+open_url() {
+  local line
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >&2
+    case "$line" in
+      *"  open:"*)
+        url="${line##*open: }"; url="${url##* }"
+        if command -v xdg-open >/dev/null 2>&1; then (xdg-open "$url" >/dev/null 2>&1 &); fi ;;
+    esac
+  done
+}
+COVE_LOG_FILE="$LOG_DIR/cove.log" COVE_METRICS_ADDR="$METRICS" ./release/cove 2> >(open_url)
