@@ -3,13 +3,7 @@
 /cove-darwin-*
 /update.key
 /updates/
-/release-state.json
-/.*.cove-*
-/.cove-copy-*
-/.cove-download-*
-/.release-state-*
 /data/
 web/node_modules/
 web/dist/*
-!web/dist/.gitkeep
-graphify-out/
+!web/dist/.gitkeepgraphify-out/
