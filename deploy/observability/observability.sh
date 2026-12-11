@@ -210,13 +210,16 @@ start_one() {
   [ -x "$BIN/loki" ] || die "not installed — run ./observability.sh install"
   if alive "$svc"; then info "$svc already running (pid $(cat "$(pidfile "$svc")"))"; return; fi
   mkdir -p "$RUN"
+  rm -f "$(pidfile "$svc")"
   info "starting $svc"
   # `run` records its own pid and then exec()s the service, so the pidfile
   # always names the real server process (not a setsid/nohup wrapper).
   (cd "$DIR" && setsid nohup "$DIR/observability.sh" run "$svc" >>"$RUN/$svc.log" 2>&1 </dev/null &)
   local i
   for i in $(seq 1 60); do
-    if ! alive "$svc"; then die "$svc exited — see $RUN/$svc.log"; fi
+    # `run` writes the pidfile a moment after launch; no pidfile yet = still starting
+    if [ -f "$(pidfile "$svc")" ] && ! alive "$svc"; then die "$svc exited — see $RUN/$svc.log"; fi
+    if [ "$i" -gt 15 ] && [ ! -f "$(pidfile "$svc")" ]; then die "$svc did not start — see $RUN/$svc.log"; fi
     if healthy "$svc"; then info "$svc ready"; return; fi
     sleep 1
   done
