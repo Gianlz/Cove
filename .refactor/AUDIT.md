@@ -1,15 +1,21 @@
-# AUDIT (preliminary, Phase 3 partial)
-Tools run: gofmt, go vet (clean), staticcheck (2 findings). Not yet run: knip/eslint/prettier for web, manual read of peer.go/db.go/Chat.jsx/CallPanel.jsx.
+# AUDIT
+Tools: gofmt, go vet, staticcheck (clean at the end), go test -race, knip, prettier. Manual read: main, node, api, ws, blobs, discovery, most of peer.go. NOT deeply read: CallPanel.jsx, Chat.jsx internals, Settings/Onboarding.
 
-## A. Safe cleanup
-- version.go:12,14 buildStamp/buildVersion unused (leftover from auto-update removal, commit 0d4ff86). Only external reference would be `-ldflags -X main.buildStamp`; no build script uses it. Remove after repo-wide grep.
-- version.go: not gofmt-formatted (missing trailing newline).
-- graphify-out/ (29 files) is tracked in git although tooling output; no source references. Candidate for `git rm --cached` + .gitignore. Needs your OK (repo content, not code).
-- Flat `package main` with 15 files at repo root (api, blobs, db, discovery, helpers, main, node, peer, ws, version).
-- web: no linter/formatter/type checker configured; CallPanel.jsx (832 lines) and Chat.jsx (538) are the large files.
-
-## B. Bugs/risks (report only)
-- None confirmed yet; pending manual read of peer.go (auth/key handling), ws.go, blobs.go.
-
+## A. Safe cleanup — done
+- version.go dead (buildStamp/buildVersion) removed. gofmt applied. graphify-out/ untracked; .gitignore fixed (two entries were merged on one line). Go split into internal/{ids,tailscale,store,node}; files split by concern. Web grouped by feature, prettier applied, Chat helpers extracted.
+## A. Safe cleanup — left alone
+- knip: unused exports IconPower, IconCopy, IconCheck (icons.jsx), DEFAULTS (lib/settings.js). Left: icons.jsx holds your WIP edits.
+- store.DB.removeFriend is only called from its test (peers use forgetFriend).
+- CallPanel.jsx (864 lines) is one component with ~20 refs; Chat.jsx component body ~500 lines. Splitting into hooks/subcomponents without JS tests or browser smoke was judged unsafe.
+- Fresh clone: `go build` fails until `web/dist` exists (go:embed) — .gitignore has `!web/dist/.gitkeep` but no .gitkeep is tracked.
+## B. Bugs / risks (reported, NOT fixed)
+1. (medium) /peer, /blobs/*, /attachments/* are keyless by design; any host that can reach :8080 can link as a friend (websocket handshake) and read blobs whose 32-hex id it knows. Relies fully on tailnet ACLs / loopback binding. Default COVE_ADDR ":8080" binds all interfaces.
+2. (medium) servePeerAttachment fetches http://<friend.Addr>/blobs/<id> where Addr is announced by the peer itself (hello.Announce). A malicious friend could point it at an internal host (SSRF to /blobs/<hex> paths only, GET).
+3. (low) UI key compared with `!=` (not constant-time) and accepted via ?key= (lands in URLs/logs/history); the WS only accepts the query key.
+4. (low) listFriends runs `tailscale status --json` on every request (no cache/timeout).
+5. (low) upload: ParseMultipartForm spools up to 2GB to temp files before the size check by type; an image over 25MB is stored fully before rejection.
+6. (low) /api/channels/{id}/messages for an unknown non-DM id returns 200 [] (no 404).
 ## C. Needs a decision
-- Go layout: moving to cmd/ + internal/ needs `main.go` kept beside `web/` for `//go:embed all:web/dist`.
+- Node/Hub/PeerMgr cycle: finer Go packages need interfaces or callbacks (logic change).
+- Add JS tests / browser e2e before refactoring CallPanel/Chat further; consider eslint.
+- COVE_ADDR default bind (":8080" vs loopback) — behavior change.
