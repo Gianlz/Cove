@@ -17,3 +17,9 @@ web/src/components/{Onboarding,KeyGate}.jsx -> web/src/features/onboarding/
 web/src/components/Settings.jsx -> web/src/features/settings/ ; Sidebar.jsx -> web/src/features/sidebar/
 web/src/components/icons.jsx stays
 graphify-out/ -> untracked (now in .gitignore)
+
+## Web component splits (second pass)
+CallPanel.jsx -> CallPanel.jsx (WebRTC orchestration) + ParticipantTile.jsx, CallDock.jsx, VolumePopover.jsx, useFloatingWindows.js (tiles/dock gestures), useCallAudio.js (audio graph, speaking, playback volume)
+Chat.jsx -> Chat.jsx (composer/send) + ChatHeader.jsx, MessageList.jsx, AttachmentTray.jsx, useChatScroll.js, attachments.js, format.js
+Settings.jsx -> Settings.jsx + Toggle.jsx, PeersSection.jsx, useAudioTest.js, styles.js
+App.jsx -> App.jsx + state/useMessages.js, state/useTyping.js, lib/collections.js, components/screens.jsx

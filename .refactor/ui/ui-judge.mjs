@@ -167,6 +167,16 @@ try {
   // settings
   await a.page.getByLabel("Settings").click();
   await snap(a.page, "A settings");
+  await a.page.getByRole("switch", { name: "Noise suppression" }).click();
+  await a.page.getByLabel("Talking sensitivity threshold").fill("0.05");
+  await snap(a.page, "A settings toggled");
+  await a.page.getByLabel("Friend address").fill("127.0.0.1:1");
+  await a.page.getByLabel("Add friend by address").click();
+  await a.page.waitForTimeout(800);
+  await snap(a.page, "A add friend error");
+  await a.page.getByLabel("Scan the tailnet for cove nodes").click();
+  await a.page.waitForTimeout(800);
+  await snap(a.page, "A scan error");
   await a.page.keyboard.press("Escape");
   await a.page.reload();
   await a.page.waitForSelector('[aria-label="Settings"]');
@@ -238,6 +248,10 @@ try {
   await a.page.waitForTimeout(500);
   await snap(a.page, "A after leaving");
   await snap(b.page, "B after A left");
+  await a.page.getByLabel("Settings").click();
+  await a.page.getByLabel("Remove bob").click();
+  await a.page.waitForTimeout(800);
+  await snap(a.page, "A friend removed");
 } catch (e) {
   out.push("SCRIPT ERROR " + norm(String(e)).split("\n")[0]);
 } finally {

@@ -124,7 +124,15 @@ internal/node/           node core: HTTP API, UI websocket, peer sync, calls, bl
 internal/store/          SQLite persistence and the shared models
 internal/tailscale/      tailscale CLI wrappers (status, peers, serve URL)
 internal/ids/            UUIDv7 and random-hex id helpers
-web/src/                 React app: App.jsx, lib/ (api, audio, settings),
-                         features/<chat|call|onboarding|settings|sidebar>/,
-                         components/icons.jsx
+web/src/
+  App.jsx                app shell: boot, websocket, routing between views
+  state/                 useMessages, useTyping (app-level state hooks)
+  lib/                   api, audio, settings, collections (non-UI modules)
+  components/            icons, boot screens
+  features/chat/         Chat, ChatHeader, MessageList, Message, AttachmentTray, Lightbox
+  features/call/         CallPanel (WebRTC mesh), ParticipantTile, CallDock, VolumePopover,
+                         useCallAudio, useFloatingWindows
+  features/settings/     Settings, PeersSection, Toggle, useAudioTest
+  features/onboarding/   Onboarding, KeyGate
+  features/sidebar/      Sidebar
 ```
