@@ -136,6 +136,30 @@ try {
   await snap(b.page, "B lightbox");
   await b.page.keyboard.press("Escape");
 
+  // long history: scrolled-up reading position, unread bar, scroll-to-latest
+  for (let i = 0; i < 30; i++) {
+    await inputB.fill(`filler ${i}`);
+    await inputB.press("Enter");
+  }
+  await a.page.getByText("filler 29").waitFor();
+  await a.page.waitForTimeout(500);
+  await snap(a.page, "A long history at bottom");
+  await a.page.locator("div.overflow-y-auto.px-5").evaluate((el) => { el.scrollTop = 0; });
+  await a.page.waitForTimeout(400);
+  await snap(a.page, "A scrolled to top");
+  await inputB.fill("unread ping");
+  await inputB.press("Enter");
+  await a.page.getByText("unread ping").waitFor();
+  await snap(a.page, "A unread bar");
+  await a.page.getByText(/1 new message/).click();
+  await a.page.waitForTimeout(1200);
+  await snap(a.page, "A after unread click");
+  await a.page.getByLabel("Message input").fill("line1");
+  await a.page.getByLabel("Message input").press("Shift+Enter");
+  await a.page.getByLabel("Message input").type("line2");
+  await snap(a.page, "A multiline composer");
+  await a.page.getByLabel("Message input").fill("");
+
   // DM
   await b.page.getByText("alice").first().click();
   await snap(b.page, "B DM empty");

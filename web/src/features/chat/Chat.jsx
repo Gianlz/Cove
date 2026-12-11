@@ -1,20 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { IconArrowDown, IconImage, IconPaperclip } from "../../components/icons";
 import { uploadForm } from "../../lib/api";
+import AttachmentTray from "./AttachmentTray";
 import { MAX_FILE, MAX_IMAGE, hasFiles, isImage, namedCopy } from "./attachments";
-import { dayKey, dayLabel, typingLabel } from "./format";
-import Message, { fmtSize } from "./Message";
-import {
-  IconArrowDown,
-  IconFileText,
-  IconHash,
-  IconImage,
-  IconMessageSquare,
-  IconPaperclip,
-  IconPhone,
-  IconX,
-} from "../../components/icons";
+import ChatHeader from "./ChatHeader";
+import { typingLabel } from "./format";
+import MessageList from "./MessageList";
+import useChatScroll from "./useChatScroll";
 
 const MAX_BODY = 2000;
+
 export default function Chat({
   userID,
   friends,
@@ -36,61 +31,16 @@ export default function Chat({
   const { text, pending, uploading } = draft;
   const fileInput = useRef(null);
   const taRef = useRef(null);
-  const scrollRef = useRef(null);
-  const atBottom = useRef(true);
-  const olderHeight = useRef(null);
   const lastTypingAt = useRef(0);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
   const [upload, setUpload] = useState(null); // { idx, pct } — the file currently in flight
   const [uploadFailed, setUploadFailed] = useState(false);
-  const [showScrollDown, setShowScrollDown] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const newestID = messages.at(-1)?.id;
-  const prevNewestID = useRef(newestID);
-
-  useLayoutEffect(() => {
-    const view = scrollRef.current;
-    if (view && atBottom.current) view.scrollTop = view.scrollHeight;
-  }, [newestID]);
-
-  useLayoutEffect(() => {
-    if (!history?.loading && olderHeight.current !== null) {
-      const view = scrollRef.current;
-      if (view) view.scrollTop = view.scrollHeight - olderHeight.current;
-      olderHeight.current = null;
-    }
-  }, [history?.loading]);
-
-  // content can grow without a new message — image bytes landing, the pane
-  // itself resizing. Follow along while pinned to the bottom; otherwise the
-  // reading position is left alone. load/error don't bubble, hence capture.
-  useEffect(() => {
-    const view = scrollRef.current;
-    if (!view) return;
-    const repin = () => {
-      if (atBottom.current) view.scrollTop = view.scrollHeight;
-    };
-    const ro = new ResizeObserver(repin);
-    ro.observe(view);
-    view.addEventListener("load", repin, true);
-    view.addEventListener("error", repin, true);
-    return () => {
-      ro.disconnect();
-      view.removeEventListener("load", repin, true);
-      view.removeEventListener("error", repin, true);
-    };
-  }, []);
-
-  // messages that land while you're reading history count as "new" for the
-  // bar under the header; your own sends and the initial history never do
-  useEffect(() => {
-    const prev = prevNewestID.current;
-    prevNewestID.current = newestID;
-    if (!newestID || newestID === prev) return;
-    if (messages.at(-1)?.sender_id === userID) return;
-    if (!atBottom.current) setUnreadCount((n) => n + 1);
-  }, [newestID, messages, userID]);
+  const { scrollRef, atBottom, olderHeight, showScrollDown, unreadCount, onScroll, scrollToBottom } = useChatScroll({
+    messages,
+    history,
+    userID,
+  });
 
   // grow the composer with the text, capped at the CSS max-h
   useEffect(() => {
@@ -233,14 +183,6 @@ export default function Chat({
     lastTypingAt.current = 0;
   }
 
-  function scrollToBottom() {
-    const view = scrollRef.current;
-    if (!view) return;
-    atBottom.current = true;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    view.scrollTo({ top: view.scrollHeight, behavior: reduce ? "auto" : "smooth" });
-  }
-
   function onKeyDown(e) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -273,36 +215,15 @@ export default function Chat({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <header className="flex items-center gap-3 border-b border-white/[0.06] bg-ink/85 px-5 py-3 backdrop-blur">
-        <h2 className="flex min-w-0 items-center gap-2 truncate font-semibold text-bright">
-          {channel.kind !== "dm" && <IconHash className="h-4 w-4 shrink-0 text-mute" />}
-          <span className="truncate">{title}</span>
-        </h2>
-        {callMembers > 0 && (
-          <span className="flex shrink-0 items-center gap-1 rounded-full border border-ok/25 bg-ok/10 px-2 py-0.5 font-ui text-xs text-ok">
-            <IconPhone className="h-3 w-3" />
-            {callMembers} in call
-          </span>
-        )}
-        <div className="flex-1" />
-        {!callActive && (
-          <button
-            onClick={onJoinCall}
-            disabled={!connected || inOtherCall}
-            className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-ok/30 px-4 font-ui text-sm text-ok transition hover:bg-ok/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-            title={
-              inOtherCall
-                ? "Leave your current call first"
-                : connected
-                  ? "Start or join a call in this channel"
-                  : "Connect first"
-            }
-          >
-            <IconPhone className="h-4 w-4" />
-            {callMembers ? "Join call" : "Call"}
-          </button>
-        )}
-      </header>
+      <ChatHeader
+        title={title}
+        isDM={channel.kind === "dm"}
+        callMembers={callMembers}
+        callActive={callActive}
+        connected={connected}
+        inOtherCall={inOtherCall}
+        onJoinCall={onJoinCall}
+      />
 
       {unreadCount > 0 && (
         <button
@@ -314,95 +235,24 @@ export default function Chat({
         </button>
       )}
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scrollRef}
-          className="flex-1 overflow-y-auto px-5 py-4"
-          onScroll={(e) => {
-            const view = e.currentTarget;
-            const bottom = view.scrollHeight - view.clientHeight - view.scrollTop < 40;
-            atBottom.current = bottom;
-            setShowScrollDown(!bottom);
-            if (bottom) setUnreadCount(0);
-          }}
-        >
-          {(history?.more || history?.error) && (
-            <div className="text-center">
-              {history.error && (
-                <p role="alert" className="text-xs text-bad">
-                  {history.error}
-                </p>
-              )}
-              <button
-                disabled={history.loading}
-                className="rounded-lg px-3 py-1 text-xs text-mute hover:bg-pop hover:text-bright disabled:opacity-50"
-                onClick={() => {
-                  const view = scrollRef.current;
-                  if (history.oldest) olderHeight.current = view.scrollHeight - view.scrollTop;
-                  onLoadHistory(history.oldest);
-                }}
-              >
-                {history.loading ? "Loading…" : history.error ? "Retry history" : "Load older messages"}
-              </button>
-            </div>
-          )}
-          {messages.length === 0 ? (
-            <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-4 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-card text-dim">
-                {channel.kind === "dm" ? <IconMessageSquare className="h-5 w-5" /> : <IconHash className="h-5 w-5" />}
-              </div>
-              <p className="text-sm text-mute">
-                {channel.kind === "dm"
-                  ? `This is the beginning of your direct message with ${title}.`
-                  : `This is the start of #${title}.`}
-              </p>
-              <p className="text-sm text-faint">Say hi — or drop an image here.</p>
-            </div>
-          ) : (
-            messages.map((m, i) => {
-              const prev = messages[i - 1];
-              const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
-              const grouped =
-                !newDay &&
-                prev.sender_id === m.sender_id &&
-                m.created_at - prev.created_at < 5 * 60 * 1000 &&
-                !prev.blob &&
-                !m.blob;
-              return (
-                <div key={m.id}>
-                  {newDay && (
-                    <div className="my-5 flex items-center gap-3" role="separator">
-                      <div className="h-px flex-1 bg-white/[0.08]" />
-                      <span className="font-ui text-xs font-semibold uppercase tracking-widest text-mute">
-                        {dayLabel(m.created_at)}
-                      </span>
-                      <div className="h-px flex-1 bg-white/[0.08]" />
-                    </div>
-                  )}
-                  <Message
-                    msg={m}
-                    isOwn={m.sender_id === userID}
-                    peerAddr={m.blob ? friends.find((f) => f.id === m.sender_id)?.addr : undefined}
-                    grouped={grouped}
-                    onOpenLightbox={onOpenLightbox}
-                  />
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {showScrollDown && (
-          <button
-            onClick={scrollToBottom}
-            aria-label="Scroll to latest message"
-            title="Scroll to latest"
-            className="pop-in absolute bottom-4 right-5 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-line bg-card/95 text-dim shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md transition hover:bg-pop hover:text-bright active:scale-[0.97]"
-          >
-            <IconArrowDown className="h-4 w-4" />
-          </button>
-        )}
-      </div>
+      <MessageList
+        scrollRef={scrollRef}
+        onScroll={onScroll}
+        history={history}
+        onLoadOlder={() => {
+          const view = scrollRef.current;
+          if (history.oldest) olderHeight.current = view.scrollHeight - view.scrollTop;
+          onLoadHistory(history.oldest);
+        }}
+        messages={messages}
+        channel={channel}
+        title={title}
+        userID={userID}
+        friends={friends}
+        onOpenLightbox={onOpenLightbox}
+        showScrollDown={showScrollDown}
+        onScrollToBottom={scrollToBottom}
+      />
 
       {/* fixed height: the composer never jumps when the indicator appears */}
       <div aria-live="polite" className="h-5 shrink-0 truncate px-5 font-ui text-xs text-mute">
@@ -411,85 +261,13 @@ export default function Chat({
 
       <div className="px-5 pb-5">
         {!!pending?.length && (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {pending.map((entry, i) => {
-              const active = uploading && upload?.idx === i;
-              const failed = uploadFailed && !uploading && i === 0;
-              const removeBtn = (
-                <button
-                  onClick={() => removeAttachment(i)}
-                  disabled={uploading}
-                  aria-label={`Remove ${entry.file.name}`}
-                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-deep/80 text-mute transition hover:text-bright disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <IconX className="h-3 w-3" />
-                </button>
-              );
-              return entry.preview ? (
-                <div
-                  key={i}
-                  title={failed ? "Upload failed — press Retry" : entry.file.name}
-                  className={
-                    "pop-in relative h-20 w-20 overflow-hidden rounded-xl ring-1 transition " +
-                    (failed ? "ring-bad/70" : active ? "ring-ok/60" : "ring-line hover:ring-white/20")
-                  }
-                >
-                  <img
-                    src={entry.preview}
-                    alt={entry.file.name}
-                    className={"h-full w-full object-cover " + (active ? "opacity-50" : "")}
-                  />
-                  {active && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-deep/60">
-                      <span className="font-ui text-xs font-semibold text-bright">{upload.pct}%</span>
-                      <div className="mx-2 h-1 overflow-hidden rounded-full bg-white/15">
-                        <div
-                          className="h-full rounded-full bg-ok transition-[width] duration-150"
-                          style={{ width: `${upload.pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                  {failed && (
-                    <div className="absolute inset-x-0 bottom-0 bg-bad/85 py-0.5 text-center font-ui text-xs font-semibold text-deep">
-                      failed
-                    </div>
-                  )}
-                  {removeBtn}
-                </div>
-              ) : (
-                <div
-                  key={i}
-                  title={failed ? "Upload failed — press Retry" : entry.file.name}
-                  className={
-                    "pop-in relative flex h-20 w-52 flex-col justify-center gap-1 overflow-hidden rounded-xl border bg-pop px-3 transition " +
-                    (failed ? "border-bad/70" : active ? "border-ok/50" : "border-line")
-                  }
-                >
-                  <div className="flex items-center gap-2 pr-6">
-                    <IconFileText className="h-4 w-4 shrink-0 text-mute" />
-                    <span className="truncate text-sm text-bright">{entry.file.name}</span>
-                  </div>
-                  <span className="font-ui text-xs text-mute">
-                    {active
-                      ? `${upload.pct}% uploaded`
-                      : failed
-                        ? "Upload failed — press Retry"
-                        : fmtSize(entry.file.size)}
-                  </span>
-                  {active && (
-                    <div className="absolute inset-x-0 bottom-0 h-1 bg-white/10">
-                      <div
-                        className="h-full rounded-full bg-ok transition-[width] duration-150"
-                        style={{ width: `${upload.pct}%` }}
-                      />
-                    </div>
-                  )}
-                  {removeBtn}
-                </div>
-              );
-            })}
-          </div>
+          <AttachmentTray
+            pending={pending}
+            uploading={uploading}
+            upload={upload}
+            uploadFailed={uploadFailed}
+            onRemove={removeAttachment}
+          />
         )}
         <div className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 transition-colors duration-200 focus-within:border-[rgba(232,232,230,0.2)]">
           <button
