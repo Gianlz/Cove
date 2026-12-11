@@ -6,4 +6,5 @@
 /data/
 web/node_modules/
 web/dist/*
-!web/dist/.gitkeepgraphify-out/
+!web/dist/.gitkeep
+graphify-out/
