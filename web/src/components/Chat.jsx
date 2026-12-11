@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uploadForm } from "../api";
 import Message, { fmtSize } from "./Message";
-import { IconFileText, IconHash, IconImage, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "./icons";
+import { IconArrowDown, IconFileText, IconHash, IconImage, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "./icons";
 
 const MAX_BODY = 2000;
 const MAX_IMAGE = 25 * 1024 * 1024;
@@ -70,7 +70,10 @@ export default function Chat({
   const [dragging, setDragging] = useState(false);
   const [upload, setUpload] = useState(null); // { idx, pct } — the file currently in flight
   const [uploadFailed, setUploadFailed] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const newestID = messages.at(-1)?.id;
+  const prevNewestID = useRef(newestID);
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
@@ -84,6 +87,36 @@ export default function Chat({
       olderHeight.current = null;
     }
   }, [history?.loading]);
+
+  // content can grow without a new message — image bytes landing, the pane
+  // itself resizing. Follow along while pinned to the bottom; otherwise the
+  // reading position is left alone. load/error don't bubble, hence capture.
+  useEffect(() => {
+    const view = scrollRef.current;
+    if (!view) return;
+    const repin = () => {
+      if (atBottom.current) view.scrollTop = view.scrollHeight;
+    };
+    const ro = new ResizeObserver(repin);
+    ro.observe(view);
+    view.addEventListener("load", repin, true);
+    view.addEventListener("error", repin, true);
+    return () => {
+      ro.disconnect();
+      view.removeEventListener("load", repin, true);
+      view.removeEventListener("error", repin, true);
+    };
+  }, []);
+
+  // messages that land while you're reading history count as "new" for the
+  // bar under the header; your own sends and the initial history never do
+  useEffect(() => {
+    const prev = prevNewestID.current;
+    prevNewestID.current = newestID;
+    if (!newestID || newestID === prev) return;
+    if (messages.at(-1)?.sender_id === userID) return;
+    if (!atBottom.current) setUnreadCount((n) => n + 1);
+  }, [newestID, messages, userID]);
 
   // grow the composer with the text, capped at the CSS max-h
   useEffect(() => {
@@ -190,13 +223,19 @@ export default function Chat({
     setUploadFailed(false);
     let sent = 0;
     try {
-      if (!files.length) onSend({ type: "message", channel_id: channel.id, body });
+      // a send must be visible even if the user was scrolled up: pin now, so
+      // the echo (which is what renders) lands the view at the bottom
+      if (!files.length) {
+        atBottom.current = true;
+        onSend({ type: "message", channel_id: channel.id, body });
+      }
       for (let i = 0; i < files.length; i++) {
         const entry = files[i];
         setUpload({ idx: i, pct: 0 });
         const form = new FormData();
         form.append("file", entry.file);
         const blob = await uploadForm(form, (pct) => setUpload({ idx: i, pct }));
+        atBottom.current = true;
         onSend({ type: "message", channel_id: channel.id, body: i === 0 ? body : "", blob });
         if (entry.preview) URL.revokeObjectURL(entry.preview);
         sent = i + 1;
@@ -213,6 +252,14 @@ export default function Chat({
     setUpload(null);
     onDraftChange({ text: "", pending: null, uploading: false });
     lastTypingAt.current = 0;
+  }
+
+  function scrollToBottom() {
+    const view = scrollRef.current;
+    if (!view) return;
+    atBottom.current = true;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    view.scrollTo({ top: view.scrollHeight, behavior: reduce ? "auto" : "smooth" });
   }
 
   function onKeyDown(e) {
@@ -272,73 +319,99 @@ export default function Chat({
         )}
       </header>
 
-      <div
-        ref={scrollRef}
-        className="flex-1 overflow-y-auto px-5 py-4"
-        onScroll={(e) => {
-          const view = e.currentTarget;
-          atBottom.current = view.scrollHeight - view.clientHeight - view.scrollTop < 40;
-        }}
-      >
-        {(history?.more || history?.error) && (
-          <div className="text-center">
-            {history.error && <p role="alert" className="text-xs text-bad">{history.error}</p>}
-            <button
-              disabled={history.loading}
-              className="rounded-lg px-3 py-1 text-xs text-mute hover:bg-pop hover:text-bright disabled:opacity-50"
-              onClick={() => {
-                const view = scrollRef.current;
-                if (history.oldest) olderHeight.current = view.scrollHeight - view.scrollTop;
-                onLoadHistory(history.oldest);
-              }}
-            >
-              {history.loading ? "Loading…" : history.error ? "Retry history" : "Load older messages"}
-            </button>
-          </div>
-        )}
-        {messages.length === 0 ? (
-          <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-card text-dim">
-              {channel.kind === "dm" ? <IconMessageSquare className="h-5 w-5" /> : <IconHash className="h-5 w-5" />}
+      {unreadCount > 0 && (
+        <button
+          onClick={scrollToBottom}
+          className="fade-in flex w-full shrink-0 items-center justify-center gap-2 border-b border-white/[0.06] bg-pop/90 px-5 py-1 font-ui text-xs text-dim transition hover:bg-pop hover:text-bright"
+        >
+          {unreadCount === 1 ? "1 new message" : `${unreadCount} new messages`}
+          <IconArrowDown className="h-3 w-3" />
+        </button>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto px-5 py-4"
+          onScroll={(e) => {
+            const view = e.currentTarget;
+            const bottom = view.scrollHeight - view.clientHeight - view.scrollTop < 40;
+            atBottom.current = bottom;
+            setShowScrollDown(!bottom);
+            if (bottom) setUnreadCount(0);
+          }}
+        >
+          {(history?.more || history?.error) && (
+            <div className="text-center">
+              {history.error && <p role="alert" className="text-xs text-bad">{history.error}</p>}
+              <button
+                disabled={history.loading}
+                className="rounded-lg px-3 py-1 text-xs text-mute hover:bg-pop hover:text-bright disabled:opacity-50"
+                onClick={() => {
+                  const view = scrollRef.current;
+                  if (history.oldest) olderHeight.current = view.scrollHeight - view.scrollTop;
+                  onLoadHistory(history.oldest);
+                }}
+              >
+                {history.loading ? "Loading…" : history.error ? "Retry history" : "Load older messages"}
+              </button>
             </div>
-            <p className="text-sm text-mute">
-              {channel.kind === "dm"
-                ? `This is the beginning of your direct message with ${title}.`
-                : `This is the start of #${title}.`}
-            </p>
-            <p className="text-sm text-faint">Say hi — or drop an image here.</p>
-          </div>
-        ) : (
-          messages.map((m, i) => {
-            const prev = messages[i - 1];
-            const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
-            const grouped =
-              !newDay &&
-              prev.sender_id === m.sender_id &&
-              m.created_at - prev.created_at < 5 * 60 * 1000 &&
-              !prev.blob &&
-              !m.blob;
-            return (
-              <div key={m.id}>
-                {newDay && (
-                  <div className="my-5 flex items-center gap-3" role="separator">
-                    <div className="h-px flex-1 bg-white/[0.08]" />
-                    <span className="font-ui text-xs font-semibold uppercase tracking-widest text-mute">
-                      {dayLabel(m.created_at)}
-                    </span>
-                    <div className="h-px flex-1 bg-white/[0.08]" />
-                  </div>
-                )}
-                <Message
-                  msg={m}
-                  isOwn={m.sender_id === userID}
-                  peerAddr={m.blob ? friends.find((f) => f.id === m.sender_id)?.addr : undefined}
-                  grouped={grouped}
-                  onOpenLightbox={onOpenLightbox}
-                />
+          )}
+          {messages.length === 0 ? (
+            <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-4 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-card text-dim">
+                {channel.kind === "dm" ? <IconMessageSquare className="h-5 w-5" /> : <IconHash className="h-5 w-5" />}
               </div>
-            );
-          })
+              <p className="text-sm text-mute">
+                {channel.kind === "dm"
+                  ? `This is the beginning of your direct message with ${title}.`
+                  : `This is the start of #${title}.`}
+              </p>
+              <p className="text-sm text-faint">Say hi — or drop an image here.</p>
+            </div>
+          ) : (
+            messages.map((m, i) => {
+              const prev = messages[i - 1];
+              const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
+              const grouped =
+                !newDay &&
+                prev.sender_id === m.sender_id &&
+                m.created_at - prev.created_at < 5 * 60 * 1000 &&
+                !prev.blob &&
+                !m.blob;
+              return (
+                <div key={m.id}>
+                  {newDay && (
+                    <div className="my-5 flex items-center gap-3" role="separator">
+                      <div className="h-px flex-1 bg-white/[0.08]" />
+                      <span className="font-ui text-xs font-semibold uppercase tracking-widest text-mute">
+                        {dayLabel(m.created_at)}
+                      </span>
+                      <div className="h-px flex-1 bg-white/[0.08]" />
+                    </div>
+                  )}
+                  <Message
+                    msg={m}
+                    isOwn={m.sender_id === userID}
+                    peerAddr={m.blob ? friends.find((f) => f.id === m.sender_id)?.addr : undefined}
+                    grouped={grouped}
+                    onOpenLightbox={onOpenLightbox}
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {showScrollDown && (
+          <button
+            onClick={scrollToBottom}
+            aria-label="Scroll to latest message"
+            title="Scroll to latest"
+            className="pop-in absolute bottom-4 right-5 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-line bg-card/95 text-dim shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md transition hover:bg-pop hover:text-bright active:scale-[0.97]"
+          >
+            <IconArrowDown className="h-4 w-4" />
+          </button>
         )}
       </div>
 

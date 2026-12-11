@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { level, micConstraints } from "../audio";
 import { loadVolumes, saveVolumes } from "../settings";
 import { IconMaximize, IconMic, IconMicOff, IconMonitor, IconPhoneOff, IconRestore, IconVideo, IconVideoOff, IconVolume, IconVolumeOff } from "./icons";
@@ -31,10 +31,11 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   const [err, setErr] = useState("");
   // per-peer playback volume (peer id -> 0..2), persisted across calls
   const [volumes, setVolumes] = useState(loadVolumes);
-  const volumesRef = useRef(volumes);
-  volumesRef.current = volumes;
+  const [mutedPeers, setMutedPeers] = useState(() => new Set());
+  const [allMuted, setAllMuted] = useState(false);
+  const playback = useRef({ volumes, mutedPeers, allMuted });
   const [volOpen, setVolOpen] = useState(null); // peer id whose popover is open
-  const [volAnchor, setVolAnchor] = useState(null); // {right, bottom} in viewport coords
+  const [volAnchor, setVolAnchor] = useState(null);
 
   // floating windows: key "me" | peer id -> {x, y, w, h, z, max}
   const [tiles, setTiles] = useState({});
@@ -67,10 +68,28 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     return { src, an, buf: new Uint8Array(an.fftSize) };
   }
 
+  function playbackVolume(id) {
+    const { volumes, mutedPeers, allMuted } = playback.current;
+    return allMuted || mutedPeers.has(id) ? 0 : (volumes[id] ?? 1);
+  }
+
+  useLayoutEffect(() => {
+    playback.current = { volumes, mutedPeers, allMuted };
+    if (!audioCtx.current) return;
+    const now = audioCtx.current.currentTime;
+    for (const { id, gain } of pcs.current.values()) {
+      if (!gain) continue;
+      const volume = playbackVolume(id);
+      gain.gain.cancelScheduledValues(now);
+      if (volume === 0) gain.gain.setValueAtTime(0, now);
+      else gain.gain.setTargetAtTime(volume, now, 0.03);
+    }
+  }, [volumes, mutedPeers, allMuted]);
+
   function wirePlayback(entry, track) {
     entry.analyser = makeAnalyser(new MediaStream([track]));
     entry.gain = audioCtx.current.createGain();
-    entry.gain.gain.value = volumesRef.current[entry.id] ?? 1;
+    entry.gain.gain.value = playbackVolume(entry.id);
     entry.analyser.an.connect(entry.gain);
     entry.gain.connect(audioCtx.current.destination);
   }
@@ -81,8 +100,14 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       saveVolumes(next);
       return next;
     });
-    const g = pcs.current.get(pid)?.gain;
-    if (g && audioCtx.current) g.gain.setTargetAtTime(v, audioCtx.current.currentTime, 0.03); // ramp: no zipper noise while dragging
+  }
+
+  function togglePeerMute(id) {
+    setMutedPeers((muted) => {
+      const next = new Set(muted);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
 
   function createPeer(p) {
@@ -564,6 +589,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     const hasVideo = isMe ? (camOn || sharing) && !!localVideo : videoPeers.includes(p.id);
     const name = isMe ? me.name : p.name;
     const talking = !!speaking[key];
+    const muted = !isMe && (mutedPeers.has(p.id) || volumes[p.id] === 0);
     return (
       <div
         key={key}
@@ -590,17 +616,18 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
           {!isMe && (
             <button
               onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
               onClick={(e) => {
                 if (volOpen === p.id) return setVolOpen(null);
-                const r = e.currentTarget.getBoundingClientRect();
-                setVolAnchor({ right: r.right, bottom: r.bottom });
+                setVolAnchor({ trigger: e.currentTarget, rect: e.currentTarget.getBoundingClientRect() });
                 setVolOpen(p.id);
               }}
-              title="Participant volume"
-              aria-label={`Volume for ${name}`}
-              className={"flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/[0.06] " + ((volumes[p.id] ?? 1) === 0 ? "text-bad" : "text-mute hover:text-bright")}
+              title={muted ? "Participant audio (muted)" : "Participant audio"}
+              aria-label={muted ? `Audio for ${name} (muted)` : `Audio for ${name}`}
+              aria-expanded={volOpen === p.id}
+              className={"flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/[0.06] " + (muted ? "text-bad" : "text-mute hover:text-bright")}
             >
-              {(volumes[p.id] ?? 1) === 0 ? <IconVolumeOff className="h-4 w-4" /> : <IconVolume className="h-4 w-4" />}
+              {muted ? <IconVolumeOff className="h-4 w-4" /> : <IconVolume className="h-4 w-4" />}
             </button>
           )}
           <button
@@ -650,6 +677,9 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     );
   };
 
+  const volumePeer = peers.find((p) => p.id === volOpen);
+  const volumeRect = volumePeer && volAnchor?.rect;
+
   return (
     <>
       {/* floating participant windows — the dock (z-40) and image preview
@@ -660,26 +690,46 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
 
       {/* per-peer volume popover: anchored under the tile's speaker button,
           closed by clicking anywhere else */}
-      {volOpen && volAnchor && peers.some((p) => p.id === volOpen) && (
+      {volumeRect && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setVolOpen(null)} />
           <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="pop-in fixed z-50 flex w-52 items-center gap-2 rounded-xl border border-line bg-pop/95 px-3 py-2 shadow-[0_18px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
-            style={{ top: volAnchor.bottom + 4, left: Math.max(8, volAnchor.right - 208) }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setVolOpen(null);
+                volAnchor.trigger.focus();
+              }
+            }}
+            className="pop-in fixed z-50 w-52 space-y-2 rounded-xl border border-line bg-pop/95 px-3 py-2 shadow-[0_18px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+            style={{
+              left: Math.max(8, Math.min(volumeRect.right - 208, window.innerWidth - 216)),
+              ...(volumeRect.bottom + 84 <= window.innerHeight
+                ? { top: volumeRect.bottom + 4 }
+                : { bottom: window.innerHeight - volumeRect.top + 4 }),
+            }}
           >
-            <IconVolume className="h-4 w-4 shrink-0 text-mute" />
-            <input
-              type="range"
-              min="0"
-              max="2"
-              step="0.05"
-              value={volumes[volOpen] ?? 1}
-              onChange={(e) => setPeerVolume(volOpen, Number(e.target.value))}
-              aria-label="Participant volume"
-              className="w-28 accent-ok"
-            />
-            <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">{Math.round((volumes[volOpen] ?? 1) * 100)}%</span>
+            <button
+              autoFocus
+              onClick={() => togglePeerMute(volOpen)}
+              aria-label={mutedPeers.has(volOpen) ? `Unmute ${volumePeer.name}` : `Mute ${volumePeer.name}`}
+              className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left font-ui text-xs text-bright hover:bg-white/[0.08]"
+            >
+              {mutedPeers.has(volOpen) ? <IconVolumeOff className="h-4 w-4 text-bad" /> : <IconVolume className="h-4 w-4 text-mute" />}
+              {mutedPeers.has(volOpen) ? "Unmute" : "Mute"}
+            </button>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min="0"
+                max="2"
+                step="0.05"
+                value={volumes[volOpen] ?? 1}
+                onChange={(e) => setPeerVolume(volOpen, Number(e.target.value))}
+                aria-label={`Volume for ${volumePeer.name}`}
+                className="min-w-0 flex-1 accent-ok"
+              />
+              <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">{Math.round((volumes[volOpen] ?? 1) * 100)}%</span>
+            </div>
           </div>
         </>
       )}
@@ -728,6 +778,17 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
               }
             >
               {micOn ? <IconMic className="h-5 w-5" /> : <IconMicOff className="h-5 w-5" />}
+            </button>
+            <button
+              onClick={() => setAllMuted((muted) => !muted)}
+              title={allMuted ? "Unmute everyone" : "Mute everyone"}
+              aria-label={allMuted ? "Unmute everyone" : "Mute everyone"}
+              className={
+                "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 active:scale-95 " +
+                (allMuted ? "bg-bad/15 text-bad hover:bg-bad/25" : "text-dim hover:bg-white/[0.08] hover:text-bright")
+              }
+            >
+              {allMuted ? <IconVolumeOff className="h-5 w-5" /> : <IconVolume className="h-5 w-5" />}
             </button>
             <button
               onClick={toggleVideo}
