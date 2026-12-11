@@ -7,6 +7,7 @@ import Chat from "./components/Chat";
 import CallPanel from "./components/CallPanel";
 import Lightbox from "./components/Lightbox";
 import Settings from "./components/Settings";
+import UpdateNotice from "./components/UpdateNotice";
 import { loadSettings, saveSettings } from "./settings";
 import { IconMessageSquare } from "./components/icons";
 
@@ -42,6 +43,40 @@ export default function App() {
   const [lightbox, setLightbox] = useState(null); // { url, name }
   const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [update, setUpdate] = useState(null);
+  const [updateError, setUpdateError] = useState("");
+  const [updatePending, setUpdatePending] = useState(false);
+  const updateRevision = useRef(0);
+  const initialVersion = useRef(null);
+
+  const acceptUpdate = useCallback((status) => {
+    updateRevision.current++;
+    initialVersion.current ??= status.installed;
+    setUpdate(status);
+    setUpdateError("");
+  }, []);
+
+  const syncUpdate = useCallback(() => {
+    const revision = updateRevision.current;
+    api("/api/update").then((status) => {
+      if (updateRevision.current === revision) acceptUpdate(status);
+    }).catch(() => {});
+  }, [acceptUpdate]);
+
+  const updateAction = async (action) => {
+    if (updatePending) return;
+    setUpdatePending(true);
+    setUpdateError("");
+    const revision = updateRevision.current;
+    try {
+      const status = await api(`/api/update/${action}`, { method: "POST" });
+      if (updateRevision.current === revision) acceptUpdate(status);
+    } catch (err) {
+      if (updateRevision.current === revision) setUpdateError(err.message);
+    } finally {
+      setUpdatePending(false);
+    }
+  };
 
   const updateSettings = useCallback((patch) => {
     setSettings((s) => {
@@ -228,6 +263,7 @@ export default function App() {
       ws.onopen = () => {
         if (closedByUs) return;
         setConnected(true);
+        syncUpdate();
         retryMs = 1000;
         const out = outboxRef.current;
         outboxRef.current = [];
@@ -259,7 +295,8 @@ export default function App() {
           if (evt.type === "friend.added" || evt.type === "peer.online" || evt.type === "peer.offline") {
             friendChanges?.set(evt.friend.id, evt.friend);
           }
-          handleEvent(evt);
+          if (evt.type === "update.status") acceptUpdate(evt.status);
+          else if (evt.type !== "update.available") handleEvent(evt);
         } catch (err) {
           console.warn("bad ws frame", err);
         }
@@ -272,7 +309,7 @@ export default function App() {
         setRosters({});
         setCallRoom(null);
         if (!closedByUs) {
-          timer = setTimeout(connect, retryMs);
+          timer = setTimeout(connect, retryMs * (0.5 + Math.random()));
           retryMs = Math.min(retryMs * 2, 30000);
         }
       };
@@ -284,7 +321,7 @@ export default function App() {
       clearTimeout(timer);
       wsRef.current?.close();
     };
-  }, [user, handleEvent, setCallRoom]);
+  }, [user, handleEvent, setCallRoom, acceptUpdate, syncUpdate]);
 
   const openChannel = useCallback((ch) => {
     openTabs.current.add(ch.id);
@@ -434,6 +471,13 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className="flex min-w-0 flex-1 flex-col bg-ink">
+        <UpdateNotice
+          update={update}
+          actionError={updateError}
+          pending={updatePending}
+          oldVersion={initialVersion.current !== update?.installed}
+          onAction={updateAction}
+        />
         {error && (
           <div className="flex items-center justify-between gap-3 border-b border-bad/25 px-5 py-2 text-sm text-bad">
             <span role="alert">{error}</span>

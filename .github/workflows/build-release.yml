@@ -1,0 +1,182 @@
+name: Build and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release-metadata:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.tag.outputs.channel }}
+      commit: ${{ steps.tag.outputs.commit }}
+      timestamp: ${{ steps.tag.outputs.timestamp }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - id: tag
+        run: |
+          channel=$(go run ./cmd/releasectl channel "$GITHUB_REF_NAME")
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release-metadata
+    if: (!cancelled() && (needs.release-metadata.result == 'success' || needs.release-metadata.result == 'skipped'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, os: linux, arch: amd64, filename: cove-linux-x86_64}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64, filename: cove-linux-arm64}
+          - {runner: windows-2025, os: windows, arch: amd64, filename: cove-windows-x86_64.exe}
+          - {runner: windows-11-arm, os: windows, arch: arm64, filename: cove-windows-arm64.exe}
+          - {runner: macos-15-intel, os: darwin, arch: amd64, filename: cove-darwin-x86_64}
+          - {runner: macos-15, os: darwin, arch: arm64, filename: cove-darwin-arm64}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build embedded SPA
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Test
+        run: go test ./...
+      - name: Test races
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: go test -race ./...
+      - name: Build platform binary
+        env:
+          FILENAME: ${{ matrix.filename }}
+          TARGET_OS: ${{ matrix.os }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          RELEASE_COMMIT: ${{ needs.release-metadata.outputs.commit }}
+          BUILD_TIMESTAMP: ${{ needs.release-metadata.outputs.timestamp }}
+          RELEASE_KEY: ${{ vars.COVE_RELEASE_PUBLIC_KEY }}
+        run: |
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "$TARGET_OS/$TARGET_ARCH"
+          mkdir -p artifacts
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$RELEASE_KEY" =~ ^[0-9a-f]{64}$ ]]
+            test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+            export CGO_ENABLED=0
+            go build -trimpath -ldflags "-X main.buildTag=$GITHUB_REF_NAME -X main.buildCommit=$RELEASE_COMMIT -X main.buildTimestamp=$BUILD_TIMESTAMP -X main.releaseRepo=$GITHUB_REPOSITORY -X main.releasePublicKey=$RELEASE_KEY" -o "artifacts/$FILENAME" .
+          else
+            CGO_ENABLED=0 go build -trimpath -o "artifacts/$FILENAME" .
+          fi
+      - name: Sign and notarize macOS executable
+        if: github.ref_type == 'tag' && matrix.os == 'darwin' && vars.MACOS_SIGNING_IDENTITY != ''
+        env:
+          FILENAME: ${{ matrix.filename }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          : "${MACOS_CERTIFICATE:?}" "${MACOS_CERTIFICATE_PASSWORD:?}" "${MACOS_SIGNING_IDENTITY:?}" "${APPLE_ID:?}" "${APPLE_APP_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          work=$(mktemp -d)
+          keychain="$work/signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          trap 'security delete-keychain "$keychain" || true; rm -rf "$work"' EXIT
+          printf '%s' "$MACOS_CERTIFICATE" | openssl base64 -d -A > "$work/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$work/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$MACOS_SIGNING_IDENTITY" "artifacts/$FILENAME"
+          codesign --verify --strict --verbose=2 "artifacts/$FILENAME"
+          ditto -c -k "artifacts/$FILENAME" "$work/notarize.zip"
+          xcrun notarytool submit "$work/notarize.zip" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json > "$work/result.json"
+          jq -e '.status == "Accepted"' "$work/result.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.ref_type == 'tag' && (matrix.os != 'darwin' || vars.MACOS_SIGNING_IDENTITY != '')
+        with:
+          name: ${{ matrix.filename }}
+          path: artifacts/${{ matrix.filename }}
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [release-metadata, build]
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate checksums and sign release metadata
+        env:
+          RELEASE_COMMIT: ${{ needs.release-metadata.outputs.commit }}
+          RELEASE_MACOS: ${{ vars.MACOS_SIGNING_IDENTITY != '' }}
+          COVE_SIGNING_SEED: ${{ secrets.COVE_SIGNING_SEED }}
+          COVE_RELEASE_PUBLIC_KEY: ${{ vars.COVE_RELEASE_PUBLIC_KEY }}
+        run: go run ./cmd/releasectl manifest artifacts
+      - name: Publish GitHub Release
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CHANNEL: ${{ needs.release-metadata.outputs.channel }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --json isDraft >/dev/null; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --draft
+          fi
+          if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" == true ]]; then
+            files=(artifacts/manifest.json artifacts/manifest.signed.json artifacts/SHA256SUMS)
+            while IFS= read -r artifact; do
+              files+=("artifacts/$artifact")
+            done < <(jq -r '.artifacts[].filename' artifacts/manifest.json)
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+            if [[ "$RELEASE_CHANNEL" == prerelease ]]; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease --latest=false --draft=false
+            else
+              gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest --draft=false
+            fi
+          fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq 'select(.draft == false) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Notify the release broker
+        if: vars.COVE_BROKER_URL != ''
+        env:
+          RELEASE_ID: ${{ steps.published.outputs.id }}
+          COVE_BROKER_URL: ${{ vars.COVE_BROKER_URL }}
+          COVE_WEBHOOK_SECRET: ${{ secrets.COVE_WEBHOOK_SECRET }}
+        run: go run ./cmd/releasectl notify "$RELEASE_ID"

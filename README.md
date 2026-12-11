@@ -115,3 +115,7 @@ cd web && npm run dev   # vite on :5173, proxies /api /blobs /ws to :8080
 
 After building the frontend, run `go test -race ./...` to check sync, DM
 filtering, and call signaling with in-process peers.
+
+## Releases and updates
+
+See [Release and update operations](docs/releases.md) for tagging, signing, broker deployment, in-app updates, and rollback.

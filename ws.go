@@ -48,6 +48,14 @@ func (h *Hub) remove(c *UIClient) {
 }
 
 // broadcastUI pushes an event to every open browser tab.
+func (h *Hub) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		c.conn.Close()
+	}
+}
+
 func (h *Hub) broadcastUI(v map[string]any) {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -59,16 +67,21 @@ func (h *Hub) broadcastUI(v map[string]any) {
 		clients = append(clients, c)
 	}
 	h.mu.Unlock()
+	update := v["type"] == "update.available" || v["type"] == "update.status"
 	for _, c := range clients {
+		if update && !c.secureUpdates {
+			continue
+		}
 		c.sendJSON(b, v["type"] == "typing")
 	}
 }
 
 type UIClient struct {
-	hub  *Hub
-	conn *websocket.Conn
-	send chan []byte
-	done chan struct{}
+	secureUpdates bool
+	hub           *Hub
+	conn          *websocket.Conn
+	send          chan []byte
+	done          chan struct{}
 }
 
 func (c *UIClient) sendJSON(b []byte, ephemeral bool) {
@@ -88,7 +101,7 @@ func (n *Node) ws(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &UIClient{hub: n.hub, conn: conn, send: make(chan []byte, 64), done: make(chan struct{})}
+	c := &UIClient{secureUpdates: secureUpdateTransport(r), hub: n.hub, conn: conn, send: make(chan []byte, 64), done: make(chan struct{})}
 	n.sendCallRosters(c)
 	go c.writePump()
 	c.readPump()

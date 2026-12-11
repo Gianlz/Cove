@@ -9,6 +9,7 @@ import (
 // Node is one friend's cove instance: local SQLite, blob store, UI hub, and
 // the peer manager that keeps it in sync with the rest of the tailnet.
 type Node struct {
+	updater  *updater
 	db       *DB
 	hub      *Hub
 	peers    *PeerMgr
