@@ -50,6 +50,38 @@ app if you open it on a different browser or device.
 - Env vars: `COVE_ADDR` (default `:8080`), `COVE_DATA` (default `./data`),
   `COVE_ANNOUNCE` (default: your tailnet DNS name, else `127.0.0.1:<port>`).
 
+## Logs, metrics and audit
+
+Every request, peer event and security-relevant action is logged as structured
+`slog` records. The startup banner (UI key line) stays plain stderr and is never
+written to the log file.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `COVE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `COVE_LOG_FORMAT` | `text` | stderr format: `text` or `json` |
+| `COVE_LOG_FILE` | unset | also write rotated JSON logs to this file |
+| `COVE_LOG_MAX_SIZE_MB` / `_MAX_BACKUPS` / `_MAX_AGE_DAYS` | 50 / 5 / 14 | rotation |
+| `COVE_METRICS_ADDR` | unset | serve Prometheus `/metrics` + `/healthz` on this address (use loopback, e.g. `127.0.0.1:9464`) |
+
+Audit events carry `audit=true`, an `event` (`auth.failed`, `friend.added`,
+`message.sent`, `upload`, ...) and a `result` (`ok`, `denied`, `error`). Keys,
+message bodies and file names are never logged; blob ids are logged by route, not path.
+
+### Dashboards (Grafana, Loki, Prometheus, Alloy — native binaries, no containers)
+
+```sh
+deploy/observability/observability.sh install   # downloads pinned, checksum-verified releases into .bin/
+COVE_LOG_FILE=$PWD/data/logs/cove.log COVE_METRICS_ADDR=127.0.0.1:9464 ./release/cove-linux-amd64
+deploy/observability/observability.sh start     # Grafana on http://127.0.0.1:3000 (password in deploy/observability/.env)
+deploy/observability/observability.sh status | stop | logs <service>
+```
+
+Dashboards **Cove / Overview**, **Cove / Logs** and **Cove / Audit** plus alert
+rules are provisioned automatically. Everything listens on loopback only.
+`observability.sh systemd-install` writes optional `systemd --user` units.
+Each node only sees its own logs; nothing crosses the tailnet.
+
 ## Tailscale: the network, identity, and security boundary
 
 1. Install tailscale on every machine and join the same tailnet.

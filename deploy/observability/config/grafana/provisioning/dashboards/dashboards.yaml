@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: cove
+    folder: Cove
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: ${COVE_OBS_DASHBOARDS}

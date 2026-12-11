@@ -1,0 +1,982 @@
+{
+  "uid": "cove-audit",
+  "title": "Cove / Audit",
+  "description": "Security and activity audit trail (Loki, audit=true).",
+  "tags": [
+    "cove",
+    "audit"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "fiscalYearStartMonth": 0,
+  "templating": {
+    "list": [
+      {
+        "name": "event",
+        "label": "Event",
+        "type": "custom",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "query": "auth.failed,identity.set,friend.added,friend.removed,friend.add,friend.discover,peer.handshake,channel.created,channel.history,dm.opened,message.sent,message.received,message.send,upload,call.joined,call.left,ui.connected,ui.disconnected,db.quarantined",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "auth.failed",
+            "value": "auth.failed",
+            "selected": false
+          },
+          {
+            "text": "identity.set",
+            "value": "identity.set",
+            "selected": false
+          },
+          {
+            "text": "friend.added",
+            "value": "friend.added",
+            "selected": false
+          },
+          {
+            "text": "friend.removed",
+            "value": "friend.removed",
+            "selected": false
+          },
+          {
+            "text": "friend.add",
+            "value": "friend.add",
+            "selected": false
+          },
+          {
+            "text": "friend.discover",
+            "value": "friend.discover",
+            "selected": false
+          },
+          {
+            "text": "peer.handshake",
+            "value": "peer.handshake",
+            "selected": false
+          },
+          {
+            "text": "channel.created",
+            "value": "channel.created",
+            "selected": false
+          },
+          {
+            "text": "channel.history",
+            "value": "channel.history",
+            "selected": false
+          },
+          {
+            "text": "dm.opened",
+            "value": "dm.opened",
+            "selected": false
+          },
+          {
+            "text": "message.sent",
+            "value": "message.sent",
+            "selected": false
+          },
+          {
+            "text": "message.received",
+            "value": "message.received",
+            "selected": false
+          },
+          {
+            "text": "message.send",
+            "value": "message.send",
+            "selected": false
+          },
+          {
+            "text": "upload",
+            "value": "upload",
+            "selected": false
+          },
+          {
+            "text": "call.joined",
+            "value": "call.joined",
+            "selected": false
+          },
+          {
+            "text": "call.left",
+            "value": "call.left",
+            "selected": false
+          },
+          {
+            "text": "ui.connected",
+            "value": "ui.connected",
+            "selected": false
+          },
+          {
+            "text": "ui.disconnected",
+            "value": "ui.disconnected",
+            "selected": false
+          },
+          {
+            "text": "db.quarantined",
+            "value": "db.quarantined",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "result",
+        "label": "Result",
+        "type": "custom",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "query": "ok,denied,error",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "ok",
+            "value": "ok",
+            "selected": false
+          },
+          {
+            "text": "denied",
+            "value": "denied",
+            "selected": false
+          },
+          {
+            "text": "error",
+            "value": "error",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "actor",
+        "label": "Actor (user id regex)",
+        "type": "textbox",
+        "query": ".*",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": ".*",
+            "value": ".*"
+          }
+        ]
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard",
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Cove dashboards",
+      "type": "dashboards",
+      "tags": [
+        "cove"
+      ],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Audit events",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum(count_over_time({service=\"cove\", audit=\"true\"} [$__range])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Denied / failed",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum(count_over_time({service=\"cove\", audit=\"true\"} | json | result!=\"ok\" [$__range])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Auth failures",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum(count_over_time({service=\"cove\", audit=\"true\"} | json | event=\"auth.failed\" [$__range])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Friends added / removed",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum(count_over_time({service=\"cove\", audit=\"true\"} | json | event=~\"friend.added|friend.removed\" [$__range])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Messages sent",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum(count_over_time({service=\"cove\", audit=\"true\"} | json | event=\"message.sent\" [$__range])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Uploaded",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum(sum_over_time({service=\"cove\", audit=\"true\"} | json | event=\"upload\" | result=\"ok\" | unwrap size [$__range])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Audit events over time",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum by (event) (count_over_time({service=\"cove\", audit=\"true\"} | json | event=~\"$event\" | result=~\"$result\" | actor=~\"$actor\" [$__auto]))",
+          "legendFormat": "{{event}}",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "lineInterpolation": "smooth"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Denied / failed over time",
+      "description": "auth.failed, DM access denied, rejected handshakes, failed adds, oversize uploads.",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum by (event, result) (count_over_time({service=\"cove\", audit=\"true\"} | json | result!=\"ok\" [$__auto]))",
+          "legendFormat": "{{event}} ({{result}})",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "lineInterpolation": "smooth"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "Auth failures by source IP",
+      "description": "A single IP hammering the UI key is a brute-force attempt.",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "topk(10, sum by (remote) (count_over_time({service=\"cove\", audit=\"true\"} | json | event=\"auth.failed\" [$__range])))",
+          "legendFormat": "{{remote}}",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "Busiest channels (messages sent)",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 12,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "topk(10, sum by (target) (count_over_time({service=\"cove\", audit=\"true\"} | json | event=\"message.sent\" [$__range])))",
+          "legendFormat": "{{target}}",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "bargauge",
+      "title": "Events by type",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "sum by (event) (count_over_time({service=\"cove\", audit=\"true\"} | json [$__range]))",
+          "legendFormat": "{{event}}",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "logs",
+      "title": "Denied and failed",
+      "description": "Everything that was refused or errored.",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "{service=\"cove\", audit=\"true\"} | json | result!=\"ok\"",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 13,
+      "type": "logs",
+      "title": "Friends, peers and identity",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "{service=\"cove\", audit=\"true\"} | json | event=~\"friend.*|peer.*|identity.*|db.*\"",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 14,
+      "type": "logs",
+      "title": "Audit trail (filtered)",
+      "description": "Use the Event / Result / Actor variables above. Message bodies and file names are never logged \u2014 only ids, sizes and kinds.",
+      "datasource": {
+        "type": "loki",
+        "uid": "cove-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "cove-loki"
+          },
+          "expr": "{service=\"cove\", audit=\"true\"} | json | event=~\"$event\" | result=~\"$result\" | actor=~\"$actor\"",
+          "legendFormat": "",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}

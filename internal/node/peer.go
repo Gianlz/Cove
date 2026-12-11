@@ -251,7 +251,7 @@ func (m *PeerMgr) servePeer(w http.ResponseWriter, r *http.Request) {
 	if hello.Type != "hello" || hello.V != peerProtocolVersion || hello.ID == "" ||
 		user.ID == "" || hello.ID == user.ID || m.node.db.MetaGet("removed_peer:"+hello.ID) != "" {
 		telemetry.PeerHandshakes.WithLabelValues("in", "rejected").Inc()
-		logging.Audit("peer.handshake", logging.Denied, "remote", r.RemoteAddr, "reason", "bad_handshake")
+		logging.Audit("peer.handshake", logging.Denied, "remote", logging.Host(r.RemoteAddr), "reason", "bad_handshake")
 		ws.Close()
 		return
 	}

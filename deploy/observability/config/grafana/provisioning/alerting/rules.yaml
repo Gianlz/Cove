@@ -1,0 +1,189 @@
+# Provisioned Grafana-managed alert rules. Contact points are not provisioned:
+# add one in Alerting -> Contact points (email, webhook, Telegram, ...).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: cove
+    folder: Cove
+    interval: 1m
+    rules:
+      - uid: cove-node-down
+        title: Cove node down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: cove-prom
+            model:
+              expr: 'max(up{job="cove"})'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: {type: reduce, expression: A, reducer: last, refId: B}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions: [{evaluator: {type: lt, params: [1]}}]
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Prometheus cannot scrape the cove node. Is COVE_METRICS_ADDR set and the node running?"
+        labels:
+          severity: critical
+      - uid: cove-auth-failures
+        title: Auth failure spike
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: cove-prom
+            model:
+              expr: 'sum(increase(cove_auth_failures_total[5m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: {type: reduce, expression: A, reducer: last, refId: B}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions: [{evaluator: {type: gt, params: [10]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "More than 10 rejected UI keys in 5 minutes — possible key guessing. See Cove / Audit."
+        labels:
+          severity: warning
+      - uid: cove-http-5xx
+        title: HTTP 5xx errors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: cove-prom
+            model:
+              expr: 'sum(rate(cove_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(cove_http_requests_total[5m])), 0.0001)'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: {type: reduce, expression: A, reducer: last, refId: B}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions: [{evaluator: {type: gt, params: [0.05]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "More than 5% of requests fail with 5xx. See Cove / Logs."
+        labels:
+          severity: warning
+      - uid: cove-latency-p95
+        title: High p95 latency
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: cove-prom
+            model:
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(cove_http_request_duration_seconds_bucket[5m])))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: {type: reduce, expression: A, reducer: last, refId: B}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions: [{evaluator: {type: gt, params: [1]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "p95 request latency above 1s."
+        labels:
+          severity: warning
+      - uid: cove-sync-errors
+        title: Peer sync errors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 1200, to: 0}
+            datasourceUid: cove-prom
+            model:
+              expr: 'sum(increase(cove_sync_errors_total[15m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: {type: reduce, expression: A, reducer: last, refId: B}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions: [{evaluator: {type: gt, params: [5]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "Repeated peer sync failures — a friend's node may be unreachable or misbehaving."
+        labels:
+          severity: warning
+      - uid: cove-panics
+        title: Handler panics
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 1200, to: 0}
+            datasourceUid: cove-prom
+            model:
+              expr: 'sum(increase(cove_http_panics_total[15m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: {type: reduce, expression: A, reducer: last, refId: B}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions: [{evaluator: {type: gt, params: [0]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "A request handler panicked (recovered). Check the error logs."
+        labels:
+          severity: critical

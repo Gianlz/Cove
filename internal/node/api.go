@@ -53,7 +53,7 @@ func (n *Node) setIdentity(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
-	logging.Audit("identity.set", logging.OK, "actor", n.identity().ID, "remote", r.RemoteAddr)
+	logging.Audit("identity.set", logging.OK, "actor", n.identity().ID, "remote", logging.Host(r.RemoteAddr))
 	n.me(w, r)
 }
 
@@ -87,7 +87,7 @@ func (n *Node) addFriendByAddr(w http.ResponseWriter, r *http.Request) {
 	}
 	c, _, err := n.peers.dialOnce(addr, "")
 	if err != nil {
-		logging.Audit("friend.add", logging.Failed, "actor", n.identity().ID, "addr", addr, "err", err.Error(), "remote", r.RemoteAddr)
+		logging.Audit("friend.add", logging.Failed, "actor", n.identity().ID, "addr", addr, "err", err.Error(), "remote", logging.Host(r.RemoteAddr))
 		httpError(w, http.StatusBadGateway, "could not reach a cove node at "+addr+": "+err.Error())
 		return
 	}
@@ -110,7 +110,7 @@ func (n *Node) removeFriend(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
-	logging.Audit("friend.removed", logging.OK, "actor", n.identity().ID, "target", id, "remote", r.RemoteAddr)
+	logging.Audit("friend.removed", logging.OK, "actor", n.identity().ID, "target", id, "remote", logging.Host(r.RemoteAddr))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -121,7 +121,7 @@ func (n *Node) discover(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadGateway, "tailscale status failed: "+err.Error())
 		return
 	}
-	logging.Audit("friend.discover", logging.OK, "actor", n.identity().ID, "added", len(added), "remote", r.RemoteAddr)
+	logging.Audit("friend.discover", logging.OK, "actor", n.identity().ID, "added", len(added), "remote", logging.Host(r.RemoteAddr))
 	writeJSON(w, http.StatusOK, map[string]any{"added": added})
 }
 
@@ -158,14 +158,14 @@ func (n *Node) createChannel(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
-	logging.Audit("channel.created", logging.OK, "actor", n.identity().ID, "target", ch.ID, "remote", r.RemoteAddr)
+	logging.Audit("channel.created", logging.OK, "actor", n.identity().ID, "target", ch.ID, "remote", logging.Host(r.RemoteAddr))
 	writeJSON(w, http.StatusOK, ch)
 }
 
 func (n *Node) history(w http.ResponseWriter, r *http.Request) {
 	chID := r.PathValue("id")
 	if !channelForUser(chID, n.identity().ID) {
-		logging.Audit("channel.history", logging.Denied, "actor", n.identity().ID, "target", chID, "remote", r.RemoteAddr)
+		logging.Audit("channel.history", logging.Denied, "actor", n.identity().ID, "target", chID, "remote", logging.Host(r.RemoteAddr))
 		httpError(w, http.StatusForbidden, "not a member of this DM")
 		return
 	}

@@ -1,0 +1,51 @@
+// Tails cove's JSON log file and ships it to Loki.
+// Low-cardinality labels only: service, instance, level, audit.
+// Everything else (event, actor, route, ...) is parsed at query time with `| json`.
+
+local.file_match "cove" {
+  path_targets = [{
+    "__path__" = sys.env("COVE_LOG_DIR") + "/cove.log",
+    "job"      = "cove",
+  }]
+  sync_period = "5s"
+}
+
+loki.source.file "cove" {
+  targets       = local.file_match.cove.targets
+  forward_to    = [loki.process.cove.receiver]
+  tail_from_end = false
+}
+
+loki.process "cove" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.json {
+    expressions = {
+      level    = "level",
+      audit    = "audit",
+      service  = "service",
+      instance = "instance",
+      ts       = "time",
+    }
+  }
+
+  stage.timestamp {
+    source = "ts"
+    format = "RFC3339Nano"
+  }
+
+  stage.labels {
+    values = {
+      level    = "",
+      audit    = "",
+      service  = "",
+      instance = "",
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://127.0.0.1:" + sys.env("LOKI_PORT") + "/loki/api/v1/push"
+  }
+}

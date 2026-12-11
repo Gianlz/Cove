@@ -4,3 +4,7 @@ web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
 graphify-out/
+deploy/observability/.bin/
+deploy/observability/.run/
+deploy/observability/.data/
+deploy/observability/.env

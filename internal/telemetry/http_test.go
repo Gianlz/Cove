@@ -81,3 +81,17 @@ func TestMetricsListener(t *testing.T) {
 	}
 	stop()
 }
+
+func TestUnknownMethodsDoNotCreateLabelValues(t *testing.T) {
+	srv := httptest.NewServer(Instrument("/", http.NotFoundHandler()))
+	defer srv.Close()
+	req, _ := http.NewRequest("FOOBAR", srv.URL, nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if testutil.ToFloat64(HTTPRequests.WithLabelValues("/", "OTHER", "404")) < 1 {
+		t.Error("unknown method should be labelled OTHER")
+	}
+}

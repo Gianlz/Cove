@@ -101,7 +101,7 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	if written > maxSize {
 		telemetry.Uploads.WithLabelValues("too_large").Inc()
-		logging.Audit("upload", logging.Denied, "actor", n.identity().ID, "reason", "too_large", "mime", mime, "remote", r.RemoteAddr)
+		logging.Audit("upload", logging.Denied, "actor", n.identity().ID, "reason", "too_large", "mime", mime, "remote", logging.Host(r.RemoteAddr))
 		os.Remove(n.blobPath(id))
 		httpError(w, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("file too large (max %d MB for this type)", maxSize>>20))
@@ -110,7 +110,7 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 
 	telemetry.Uploads.WithLabelValues("ok").Inc()
 	telemetry.UploadBytes.Add(float64(written))
-	logging.Audit("upload", logging.OK, "actor", n.identity().ID, "mime", mime, "size", written, "remote", r.RemoteAddr)
+	logging.Audit("upload", logging.OK, "actor", n.identity().ID, "mime", mime, "size", written, "remote", logging.Host(r.RemoteAddr))
 	writeJSON(w, http.StatusOK, store.BlobInfo{
 		ID:     id,
 		Name:   header.Filename,

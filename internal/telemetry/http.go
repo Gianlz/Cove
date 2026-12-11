@@ -112,17 +112,25 @@ func Instrument(route string, next http.Handler) http.Handler {
 				"request_id", reqID, "method", r.Method, "route", pattern,
 				"path", logPath, "status", status,
 				"duration_ms", elapsed.Milliseconds(), "bytes", sw.bytes,
-				"upgraded", sw.hijacked, "remote", r.RemoteAddr)
+				"upgraded", sw.hijacked, "remote", logging.Host(r.RemoteAddr))
 		}()
 		next.ServeHTTP(sw, r)
 	})
 }
 
+// methodOr picks the method label: the pattern's method, else the request's
+// if it is a standard one — arbitrary client-sent methods must not become
+// label values (unbounded cardinality).
 func methodOr(actual, fromPattern string) string {
 	if fromPattern != "" {
 		return fromPattern
 	}
-	return actual
+	switch actual {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return actual
+	}
+	return "OTHER"
 }
 
 // splitPattern separates "GET /x" into ("GET", "/x"); "/ws" has no method.

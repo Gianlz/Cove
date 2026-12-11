@@ -70,5 +70,5 @@ func (n *Node) wsHub(w http.ResponseWriter, r *http.Request) {
 // authFailed records a rejected UI-key check (never the key itself).
 func authFailed(r *http.Request, endpoint string) {
 	telemetry.AuthFailures.WithLabelValues(endpoint).Inc()
-	logging.Audit("auth.failed", logging.Denied, "endpoint", endpoint, "route", r.Method+" "+r.URL.Path, "remote", r.RemoteAddr)
+	logging.Audit("auth.failed", logging.Denied, "endpoint", endpoint, "route", r.Method+" "+r.URL.Path, "remote", logging.Host(r.RemoteAddr))
 }

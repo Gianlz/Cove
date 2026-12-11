@@ -97,10 +97,10 @@ func (n *Node) ws(w http.ResponseWriter, r *http.Request) {
 	n.sendCallRosters(c)
 	telemetry.UIClients.Inc()
 	started := time.Now()
-	logging.Audit("ui.connected", logging.OK, "actor", n.identity().ID, "remote", r.RemoteAddr)
+	logging.Audit("ui.connected", logging.OK, "actor", n.identity().ID, "remote", logging.Host(r.RemoteAddr))
 	defer func() {
 		telemetry.UIClients.Dec()
-		logging.Audit("ui.disconnected", logging.OK, "actor", n.identity().ID, "remote", r.RemoteAddr,
+		logging.Audit("ui.disconnected", logging.OK, "actor", n.identity().ID, "remote", logging.Host(r.RemoteAddr),
 			"duration_s", int(time.Since(started).Seconds()))
 	}()
 	go c.writePump()
