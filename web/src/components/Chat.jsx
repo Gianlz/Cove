@@ -1,11 +1,24 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { api } from "../api";
-import Message from "./Message";
-import { IconHash, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "./icons";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { uploadForm } from "../api";
+import Message, { fmtSize } from "./Message";
+import { IconFileText, IconHash, IconImage, IconMessageSquare, IconPaperclip, IconPhone, IconX } from "./icons";
 
 const MAX_BODY = 2000;
 const MAX_IMAGE = 25 * 1024 * 1024;
 const MAX_FILE = 2 * 1024 * 1024 * 1024;
+
+const isImage = (file) => file.type.startsWith("image/");
+
+// clipboard images arrive nameless; give them a readable timestamped one
+function namedCopy(file) {
+  if (file.name) return file;
+  const ext = file.type.split("/")[1]?.replace(/\+xml$/, "") || "png";
+  const iso = new Date(file.lastModified || Date.now()).toISOString();
+  const stamp = iso.slice(0, 10).replaceAll("-", "") + "-" + iso.slice(11, 19).replaceAll(":", "");
+  return new File([file], `pasted-${stamp}.${ext}`, { type: file.type });
+}
+
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 
 function dayKey(ms) {
   const d = new Date(ms);
@@ -53,6 +66,10 @@ export default function Chat({
   const atBottom = useRef(true);
   const olderHeight = useRef(null);
   const lastTypingAt = useRef(0);
+  const dragDepth = useRef(0);
+  const [dragging, setDragging] = useState(false);
+  const [upload, setUpload] = useState(null); // { idx, pct } — the file currently in flight
+  const [uploadFailed, setUploadFailed] = useState(false);
   const newestID = messages.at(-1)?.id;
 
   useLayoutEffect(() => {
@@ -76,35 +93,124 @@ export default function Chat({
     el.style.height = Math.min(el.scrollHeight, 160) + "px";
   }, [text]);
 
-  function pickFile() {
-    const file = fileInput.current.files[0];
-    fileInput.current.value = "";
-    if (!file) return;
-    const max = file.type.startsWith("image/") ? MAX_IMAGE : MAX_FILE;
-    if (file.size > max) {
-      alert(`File too large (max ${max >= MAX_FILE ? "2 GB" : "25 MB"} for this type)`);
-      return;
+  // a drop that misses the chat pane must not navigate the tab away
+  useEffect(() => {
+    const guard = (e) => e.preventDefault();
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => {
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
+    };
+  }, []);
+
+  // queue files from picker, drop, or paste. Object-URL previews are revoked
+  // on remove/send; a draft parked across channel switches keeps its URLs for
+  // the session — bounded and harmless.
+  const attachFiles = useCallback(
+    (fileList) => {
+      if (uploading) return; // the send loop is consuming the draft
+      const files = [];
+      let skipped = 0;
+      for (const f of fileList) {
+        if (f.size > (isImage(f) ? MAX_IMAGE : MAX_FILE)) skipped++;
+        else files.push({ file: namedCopy(f), preview: isImage(f) ? URL.createObjectURL(f) : null });
+      }
+      if (skipped) alert(`Skipped ${skipped} file${skipped > 1 ? "s" : ""} over the limit (25 MB for images, 2 GB otherwise)`);
+      if (!files.length) return;
+      setUploadFailed(false);
+      onDraftChange({ pending: [...(pending || []), ...files] });
+    },
+    [pending, uploading, onDraftChange]
+  );
+
+  // Ctrl+V anywhere in the app attaches clipboard files — except while typing
+  // in another field (the Settings modal stays mounted behind Chat)
+  useEffect(() => {
+    function onPaste(e) {
+      const t = e.target;
+      if (t instanceof HTMLElement && t !== taRef.current &&
+          (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const files = e.clipboardData?.files;
+      if (!files || !files.length) return; // plain text paste behaves normally
+      e.preventDefault();
+      attachFiles([...files]);
     }
-    onDraftChange({ pending: { file } });
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [attachFiles]);
+
+  function pickFile() {
+    const files = [...fileInput.current.files];
+    fileInput.current.value = "";
+    if (files.length) attachFiles(files);
+  }
+
+  function removeAttachment(i) {
+    if (uploading) return;
+    const entry = pending[i];
+    if (entry.preview) URL.revokeObjectURL(entry.preview);
+    const next = pending.filter((_, j) => j !== i);
+    onDraftChange({ pending: next.length ? next : null });
+  }
+
+  function onDragEnter(e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current++;
+    setDragging(true);
+  }
+
+  function onDragOver(e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  }
+
+  function onDragLeave(e) {
+    if (!hasFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDragging(false);
+  }
+
+  function onDrop(e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (!e.dataTransfer.files.length) alert("Can't attach folders — drop individual files");
+    else attachFiles(e.dataTransfer.files);
   }
 
   async function send() {
     const body = text.trim();
-    if ((!body && !pending) || uploading) return;
-    let blob = null;
-    if (pending) {
-      onDraftChange({ uploading: true });
-      try {
+    const files = pending || [];
+    if ((!body && !files.length) || uploading) return;
+    onDraftChange({ uploading: true });
+    setUploadFailed(false);
+    let sent = 0;
+    try {
+      if (!files.length) onSend({ type: "message", channel_id: channel.id, body });
+      for (let i = 0; i < files.length; i++) {
+        const entry = files[i];
+        setUpload({ idx: i, pct: 0 });
         const form = new FormData();
-        form.append("file", pending.file);
-        blob = await api("/api/upload", { method: "POST", form });
-      } catch (e) {
-        alert(e.message);
-        onDraftChange({ uploading: false });
-        return;
+        form.append("file", entry.file);
+        const blob = await uploadForm(form, (pct) => setUpload({ idx: i, pct }));
+        onSend({ type: "message", channel_id: channel.id, body: i === 0 ? body : "", blob });
+        if (entry.preview) URL.revokeObjectURL(entry.preview);
+        sent = i + 1;
       }
+    } catch (e) {
+      // keep what didn't go out — the failed file is now first in the queue —
+      // and drop the caption only if an earlier file already carried it
+      setUpload(null);
+      setUploadFailed(true);
+      onDraftChange({ pending: files.slice(sent), text: sent ? "" : text, uploading: false });
+      alert(e.message);
+      return;
     }
-    onSend({ type: "message", channel_id: channel.id, body, ...(blob ? { blob } : {}) });
+    setUpload(null);
     onDraftChange({ text: "", pending: null, uploading: false });
     lastTypingAt.current = 0;
   }
@@ -134,7 +240,13 @@ export default function Chat({
   const title = channel.kind === "dm" ? partner?.name || channel.peer?.name || "direct message" : channel.name;
 
   return (
-    <>
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <header className="flex items-center gap-3 border-b border-white/[0.06] bg-ink/85 px-5 py-3 backdrop-blur">
         <h2 className="flex min-w-0 items-center gap-2 truncate font-semibold text-bright">
           {channel.kind !== "dm" && <IconHash className="h-4 w-4 shrink-0 text-mute" />}
@@ -194,7 +306,7 @@ export default function Chat({
                 ? `This is the beginning of your direct message with ${title}.`
                 : `This is the start of #${title}.`}
             </p>
-            <p className="text-sm text-faint">Say hi.</p>
+            <p className="text-sm text-faint">Say hi — or drop an image here.</p>
           </div>
         ) : (
           messages.map((m, i) => {
@@ -236,35 +348,80 @@ export default function Chat({
       </div>
 
       <div className="px-5 pb-5">
-        {pending && (
-          <div className="msg-in mb-2 flex items-center gap-2 rounded-lg border border-line bg-pop px-3 py-2 text-sm text-dim">
-            <IconPaperclip className="h-4 w-4 shrink-0 text-mute" />
-            <span className="truncate">
-              <span className="text-txt">{pending.file.name}</span>
-            </span>
-            <span className="shrink-0 font-ui text-xs text-mute">({(pending.file.size / 1024 / 1024).toFixed(1)} MB)</span>
-            <div className="flex-1" />
-            <button
-              onClick={() => onDraftChange({ pending: null })}
-              disabled={uploading}
-              aria-label="Remove attachment"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-mute transition hover:text-bright"
-            >
-              <IconX className="h-4 w-4" />
-            </button>
+        {!!pending?.length && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {pending.map((entry, i) => {
+              const active = uploading && upload?.idx === i;
+              const failed = uploadFailed && !uploading && i === 0;
+              const removeBtn = (
+                <button
+                  onClick={() => removeAttachment(i)}
+                  disabled={uploading}
+                  aria-label={`Remove ${entry.file.name}`}
+                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-deep/80 text-mute transition hover:text-bright disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <IconX className="h-3 w-3" />
+                </button>
+              );
+              return entry.preview ? (
+                <div
+                  key={i}
+                  title={failed ? "Upload failed — press Retry" : entry.file.name}
+                  className={
+                    "pop-in relative h-20 w-20 overflow-hidden rounded-xl ring-1 transition " +
+                    (failed ? "ring-bad/70" : active ? "ring-ok/60" : "ring-line hover:ring-white/20")
+                  }
+                >
+                  <img src={entry.preview} alt={entry.file.name} className={"h-full w-full object-cover " + (active ? "opacity-50" : "")} />
+                  {active && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-deep/60">
+                      <span className="font-ui text-xs font-semibold text-bright">{upload.pct}%</span>
+                      <div className="mx-2 h-1 overflow-hidden rounded-full bg-white/15">
+                        <div className="h-full rounded-full bg-ok transition-[width] duration-150" style={{ width: `${upload.pct}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  {failed && <div className="absolute inset-x-0 bottom-0 bg-bad/85 py-0.5 text-center font-ui text-xs font-semibold text-deep">failed</div>}
+                  {removeBtn}
+                </div>
+              ) : (
+                <div
+                  key={i}
+                  title={failed ? "Upload failed — press Retry" : entry.file.name}
+                  className={
+                    "pop-in relative flex h-20 w-52 flex-col justify-center gap-1 overflow-hidden rounded-xl border bg-pop px-3 transition " +
+                    (failed ? "border-bad/70" : active ? "border-ok/50" : "border-line")
+                  }
+                >
+                  <div className="flex items-center gap-2 pr-6">
+                    <IconFileText className="h-4 w-4 shrink-0 text-mute" />
+                    <span className="truncate text-sm text-bright">{entry.file.name}</span>
+                  </div>
+                  <span className="font-ui text-xs text-mute">
+                    {active ? `${upload.pct}% uploaded` : failed ? "Upload failed — press Retry" : fmtSize(entry.file.size)}
+                  </span>
+                  {active && (
+                    <div className="absolute inset-x-0 bottom-0 h-1 bg-white/10">
+                      <div className="h-full rounded-full bg-ok transition-[width] duration-150" style={{ width: `${upload.pct}%` }} />
+                    </div>
+                  )}
+                  {removeBtn}
+                </div>
+              );
+            })}
           </div>
         )}
         <div className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 transition-colors duration-200 focus-within:border-[rgba(232,232,230,0.2)]">
           <button
             onClick={() => fileInput.current.click()}
             disabled={uploading}
-            title="Attach image or file"
+            title="Attach image or file — or drop / paste"
             aria-label="Attach image or file"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
           >
             <IconPaperclip className="h-5 w-5" />
           </button>
-          <input ref={fileInput} type="file" className="hidden" onChange={pickFile} />
+          <input ref={fileInput} type="file" multiple className="hidden" onChange={pickFile} />
           <textarea
             ref={taRef}
             rows={1}
@@ -279,13 +436,30 @@ export default function Chat({
           />
           <button
             onClick={send}
-            disabled={uploading || (!text.trim() && !pending)}
+            disabled={uploading || (!text.trim() && !pending?.length)}
             className="h-10 shrink-0 rounded-lg bg-txt px-4 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {uploading ? "Uploading…" : "Send"}
+            {uploading ? (
+              <span className="flex items-center gap-2">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-deep/30 border-t-deep" />
+                Uploading…
+              </span>
+            ) : uploadFailed ? (
+              "Retry"
+            ) : (
+              "Send"
+            )}
           </button>
         </div>
       </div>
-    </>
+
+      {dragging && (
+        <div className="fade-in pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ok/60 bg-ink/85 backdrop-blur-sm">
+          <IconImage className="h-8 w-8 text-ok" />
+          <p className="font-ui text-sm font-semibold text-bright">Drop to attach</p>
+          <p className="font-ui text-xs text-mute">images up to 25 MB · files up to 2 GB</p>
+        </div>
+      )}
+    </div>
   );
 }

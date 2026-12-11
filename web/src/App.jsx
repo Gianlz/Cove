@@ -39,7 +39,7 @@ export default function App() {
   const [bootError, setBootError] = useState("");
   const [typing, setTyping] = useState({}); // channelID -> { userId -> {name, until} }
   const [connected, setConnected] = useState(false);
-  const [lightbox, setLightbox] = useState(null); // blob URL
+  const [lightbox, setLightbox] = useState(null); // { url, name }
   const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -463,7 +463,7 @@ export default function App() {
             inOtherCall={!!callChannel && callChannel !== active.id}
             onSend={sendEvent}
             onJoinCall={joinCall}
-            onOpenLightbox={setLightbox}
+            onOpenLightbox={(url, name) => setLightbox({ url, name })}
           />
         ) : (
           <div className="fade-in flex flex-1 flex-col items-center justify-center gap-2 text-center">
@@ -484,7 +484,7 @@ export default function App() {
           onLeave={leaveCall}
         />
       )}
-      {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
+      {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
       {settingsOpen && (
         <Settings
           settings={settings}

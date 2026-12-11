@@ -5,7 +5,7 @@ function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function fmtSize(bytes) {
+export function fmtSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -14,6 +14,7 @@ function fmtSize(bytes) {
 
 export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox }) {
   const [failedURL, setFailedURL] = useState(null);
+  const [loaded, setLoaded] = useState(false);
   const blob = msg.blob;
   const origin = isOwn ? "" : peerAddr || blob?.origin;
   const localBlob = `/blobs/${blob?.id}`;
@@ -57,16 +58,21 @@ export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox 
             {failedURL === url ? (
               <div className="max-w-md rounded-xl border border-line bg-card px-3 py-2 text-xs text-mute">
                 Image unavailable.{" "}
-                <button className="underline hover:text-bright" onClick={() => setFailedURL(null)}>Try again</button>
+                <button className="underline hover:text-bright" onClick={() => { setFailedURL(null); setLoaded(false); }}>Try again</button>
               </div>
             ) : (
-              <img
-                src={url}
-                alt={blob.name}
-                onError={() => setFailedURL(url)}
-                onClick={() => onOpenLightbox(url)}
-                className="max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/10 transition hover:ring-white/20"
-              />
+              <>
+                {/* pulsing well until the bytes land (peers may proxy the fetch) */}
+                {!loaded && <div className="pulse-soft h-48 w-72 max-w-full rounded-xl bg-card ring-1 ring-white/10" />}
+                <img
+                  src={url}
+                  alt={blob.name}
+                  onError={() => setFailedURL(url)}
+                  onLoad={() => setLoaded(true)}
+                  onClick={() => onOpenLightbox(url, blob.name)}
+                  className={"max-h-80 max-w-full cursor-zoom-in rounded-xl ring-1 ring-white/10 transition hover:ring-white/20 " + (loaded ? "fade-in" : "hidden")}
+                />
+              </>
             )}
           </div>
         )}

@@ -40,4 +40,32 @@ async function api(path, { method = "GET", body, form } = {}) {
   return data;
 }
 
-export { api, getKey, saveKey, clearKey };
+// Multipart upload with progress (fetch can't report upload progress).
+// Resolves with the server's BlobInfo; rejects with an Error like api().
+function uploadForm(form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload");
+    const key = getKey();
+    if (key) xhr.setRequestHeader("X-Cove-Key", key);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else {
+        const err = new Error(data.error || xhr.statusText);
+        err.status = xhr.status;
+        reject(err);
+      }
+    };
+    xhr.onerror = () => reject(new Error("Upload failed — check your connection"));
+    xhr.send(form);
+  });
+}
+
+export { api, uploadForm, getKey, saveKey, clearKey };
