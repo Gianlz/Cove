@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"cove/internal/ids"
+	"cove/internal/store"
 	"cove/internal/tailscale"
 )
 
@@ -26,7 +27,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	db, err := openDB(filepath.Join(dataDir, "cove.db"))
+	db, err := store.Open(filepath.Join(dataDir, "cove.db"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func main() {
 	}
 	node := newNode(db, blobsDir, announce)
 
-	uiKey, err := db.metaGetOrSet("ui_key", ids.RandomHex(24))
+	uiKey, err := db.MetaGetOrSet("ui_key", ids.RandomHex(24))
 	if err != nil {
 		log.Fatal(err)
 	}

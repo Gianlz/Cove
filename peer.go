@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"cove/internal/store"
 	"cove/internal/tailscale"
 
 	"github.com/gorilla/websocket"
@@ -28,10 +29,10 @@ type peerMsg struct {
 	Announce  string          `json:"announce,omitempty"`
 	Cursor    string          `json:"cursor,omitempty"`
 	Position  *int64          `json:"position,omitempty"`
-	Channels  []Channel       `json:"channels,omitempty"`
-	Msg       *Message        `json:"msg,omitempty"`
-	Msgs      []Message       `json:"msgs,omitempty"`
-	Channel   *Channel        `json:"channel,omitempty"`
+	Channels  []store.Channel `json:"channels,omitempty"`
+	Msg       *store.Message  `json:"msg,omitempty"`
+	Msgs      []store.Message `json:"msgs,omitempty"`
+	Channel   *store.Channel  `json:"channel,omitempty"`
 	ChannelID string          `json:"channel_id,omitempty"`
 	Action    string          `json:"action,omitempty"`
 	From      string          `json:"from,omitempty"`
@@ -64,13 +65,13 @@ func newPeerMgr(n *Node) *PeerMgr {
 // deterministic dialer rule: only one side ever initiates.
 func (m *PeerMgr) start() {
 	userID := m.node.identity().ID
-	friends, err := m.node.db.listFriends()
+	friends, err := m.node.db.ListFriends()
 	if err != nil {
 		log.Printf("list friends: %v", err)
 		return
 	}
 	for _, f := range friends {
-		m.node.db.setFriendOnline(f.ID, false)
+		m.node.db.SetFriendOnline(f.ID, false)
 		if userID != "" && userID < f.ID {
 			m.spawnDialLoop(f.ID)
 		}
@@ -108,7 +109,7 @@ func (m *PeerMgr) stopDialLoop(peerID string) {
 func (m *PeerMgr) removeFriend(peerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.node.db.forgetFriend(peerID); err != nil {
+	if err := m.node.db.ForgetFriend(peerID); err != nil {
 		return err
 	}
 	if stop, ok := m.loops[peerID]; ok {
@@ -144,7 +145,7 @@ func (m *PeerMgr) dialLoop(peerID string, stop <-chan struct{}) {
 			continue
 		}
 		// re-read the address every attempt: manual adds can change it
-		f, err := m.node.db.friendByID(peerID)
+		f, err := m.node.db.FriendByID(peerID)
 		if err != nil || f == nil || f.Addr == "" {
 			select {
 			case <-stop:
@@ -195,8 +196,8 @@ func (m *PeerMgr) dialOnce(addr, peerID string) (*peerConn, *peerMsg, error) {
 		ID:       user.ID,
 		Name:     user.Name,
 		Announce: m.node.announce,
-		Cursor:   m.node.db.getCursor(peerID),
-		Position: m.node.db.syncPosition(peerID),
+		Cursor:   m.node.db.GetCursor(peerID),
+		Position: m.node.db.SyncPosition(peerID),
 		Channels: channelList(m.node.db, peerID),
 	}
 	if err := ws.WriteJSON(hello); err != nil {
@@ -244,7 +245,7 @@ func (m *PeerMgr) servePeer(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadDeadline(time.Time{})
 	user := m.node.identity()
 	if hello.Type != "hello" || hello.V != peerProtocolVersion || hello.ID == "" ||
-		user.ID == "" || hello.ID == user.ID || m.node.db.metaGet("removed_peer:"+hello.ID) != "" {
+		user.ID == "" || hello.ID == user.ID || m.node.db.MetaGet("removed_peer:"+hello.ID) != "" {
 		log.Printf("peer from %s: bad handshake", r.RemoteAddr)
 		ws.Close()
 		return
@@ -255,8 +256,8 @@ func (m *PeerMgr) servePeer(w http.ResponseWriter, r *http.Request) {
 		ID:       user.ID,
 		Name:     user.Name,
 		Announce: m.node.announce,
-		Cursor:   m.node.db.getCursor(hello.ID),
-		Position: m.node.db.syncPosition(hello.ID),
+		Cursor:   m.node.db.GetCursor(hello.ID),
+		Position: m.node.db.SyncPosition(hello.ID),
 		Channels: channelList(m.node.db, hello.ID),
 	}
 	if err := ws.WriteJSON(out); err != nil {
@@ -293,8 +294,8 @@ func (m *PeerMgr) newConn(ws *websocket.Conn, hello *peerMsg) *peerConn {
 // conn for the same peer, persists identity/addr, flips presence, and starts
 // the pumps plus the backfill stream addressed to their cursor.
 // channelList is the hello payload's channel snapshot (errors -> empty).
-func channelList(db *DB, peerID string) []Channel {
-	chs, err := db.listChannels()
+func channelList(db *store.DB, peerID string) []store.Channel {
+	chs, err := db.ListChannels()
 	if err != nil {
 		return nil
 	}
@@ -311,8 +312,8 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 	n := m.node
 	peerID := c.peerID
 	m.mu.Lock()
-	if n.db.metaGet("removed_peer:"+peerID) != "" {
-		if !manual || n.db.metaSet("removed_peer:"+peerID, "") != nil {
+	if n.db.MetaGet("removed_peer:"+peerID) != "" {
+		if !manual || n.db.MetaSet("removed_peer:"+peerID, "") != nil {
 			m.mu.Unlock()
 			c.close()
 			return false
@@ -330,7 +331,7 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 		c.close()
 		return true
 	}
-	f, err := n.db.friendByID(peerID)
+	f, err := n.db.FriendByID(peerID)
 	if err != nil {
 		log.Printf("friend lookup: %v", err)
 		m.mu.Unlock()
@@ -339,7 +340,7 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 	}
 	newFriend := f == nil
 	if f == nil {
-		f = &Friend{ID: peerID, Name: c.peerName, Addr: c.announce}
+		f = &store.Friend{ID: peerID, Name: c.peerName, Addr: c.announce}
 	}
 	if c.peerName != "" {
 		f.Name = c.peerName
@@ -352,8 +353,8 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 	} else if f.Addr == "" {
 		f.Addr = c.announce
 	}
-	if err = n.db.addFriend(*f); err == nil {
-		err = n.db.setFriendOnline(peerID, true)
+	if err = n.db.AddFriend(*f); err == nil {
+		err = n.db.SetFriendOnline(peerID, true)
 	}
 	if err != nil {
 		log.Printf("record friend %s: %v", peerID, err)
@@ -405,7 +406,7 @@ type peerConn struct {
 	announce      string // address they announced in hello
 	helloCursor   string // their cursor for us: backfill start
 	helloPosition *int64
-	helloChannels []Channel
+	helloChannels []store.Channel
 	send          chan []byte
 	syncWake      chan struct{}
 	done          chan struct{}
@@ -446,8 +447,8 @@ func (m *PeerMgr) unregister(c *peerConn) {
 	}
 	delete(m.conns, c.peerID)
 	c.close()
-	m.node.db.setFriendOnline(c.peerID, false)
-	if f, err := m.node.db.friendByID(c.peerID); err == nil && f != nil {
+	m.node.db.SetFriendOnline(c.peerID, false)
+	if f, err := m.node.db.FriendByID(c.peerID); err == nil && f != nil {
 		f.Tailnet = tailscale.OnlineAddr(f.Addr, tailscale.OnlineHosts())
 		m.node.hub.broadcastUI(map[string]any{"type": "peer.offline", "friend": f})
 	}
@@ -493,7 +494,7 @@ func (c *peerConn) backfill(startCursor string) {
 			return
 		default:
 		}
-		msgs, err := c.mgr.node.db.messagesAfter(cursor, batch)
+		msgs, err := c.mgr.node.db.MessagesAfter(cursor, batch)
 		if err != nil {
 			log.Printf("backfill from %s: %v", c.peerID, err)
 			return
@@ -514,7 +515,7 @@ func (c *peerConn) backfill(startCursor string) {
 func (c *peerConn) syncMessages(position int64) {
 	const batch = 200
 	for {
-		msgs, next, err := c.mgr.node.db.messagesSince(position, batch)
+		msgs, next, err := c.mgr.node.db.MessagesSince(position, batch)
 		if err != nil {
 			log.Printf("sync to %s: %v", c.peerID, err)
 			c.close()
@@ -536,7 +537,7 @@ func (c *peerConn) syncMessages(position int64) {
 	}
 }
 
-func (c *peerConn) sendBatch(msgs []Message, position *int64) bool {
+func (c *peerConn) sendBatch(msgs []store.Message, position *int64) bool {
 	visible := msgs[:0]
 	for _, msg := range msgs {
 		if channelForUser(msg.ChannelID, c.peerID) {
@@ -592,11 +593,11 @@ func (m *PeerMgr) handlePeerMsg(c *peerConn, msg *peerMsg) {
 			cursor = max(cursor, m.ID)
 		}
 		if msg.Position != nil {
-			if err := n.db.saveSyncPosition(c.peerID, *msg.Position); err != nil {
+			if err := n.db.SaveSyncPosition(c.peerID, *msg.Position); err != nil {
 				c.close()
 			}
 		} else if cursor != "" {
-			n.db.setCursor(c.peerID, cursor)
+			n.db.SetCursor(c.peerID, cursor)
 		}
 	case "msg.new":
 		if msg.Msg != nil {
@@ -604,7 +605,7 @@ func (m *PeerMgr) handlePeerMsg(c *peerConn, msg *peerMsg) {
 				c.close()
 				return
 			}
-			n.db.setCursor(c.peerID, msg.Msg.ID)
+			n.db.SetCursor(c.peerID, msg.Msg.ID)
 		}
 	case "channel.new":
 		if msg.Channel != nil {
@@ -634,7 +635,7 @@ func (m *PeerMgr) handlePeerMsg(c *peerConn, msg *peerMsg) {
 	}
 }
 
-func (m *PeerMgr) receiveChannel(ch Channel, from string) {
+func (m *PeerMgr) receiveChannel(ch store.Channel, from string) {
 	if channelForUser(ch.ID, from) && m.node.acceptChannel(ch) && ch.Kind == "text" {
 		m.sendChannel(ch, from)
 	}
@@ -656,7 +657,7 @@ func (m *PeerMgr) forEachConn(fn func(*peerConn)) {
 
 // gossipMsg sends a newly inserted message to all peers except `except`
 // (the peer it arrived from — they already have it).
-func (m *PeerMgr) gossipMsg(msg Message, except string) {
+func (m *PeerMgr) gossipMsg(msg store.Message, except string) {
 	m.forEachConn(func(c *peerConn) {
 		if c.peerID == except || !channelForUser(msg.ChannelID, c.peerID) {
 			return
@@ -672,11 +673,11 @@ func (m *PeerMgr) gossipMsg(msg Message, except string) {
 	})
 }
 
-func (m *PeerMgr) gossipChannel(ch Channel) {
+func (m *PeerMgr) gossipChannel(ch store.Channel) {
 	m.sendChannel(ch, "")
 }
 
-func (m *PeerMgr) sendChannel(ch Channel, except string) {
+func (m *PeerMgr) sendChannel(ch store.Channel, except string) {
 	m.forEachConn(func(c *peerConn) {
 		if c.peerID != except && channelForUser(ch.ID, c.peerID) {
 			c.sendJSON(peerMsg{Type: "channel.new", Channel: &ch})

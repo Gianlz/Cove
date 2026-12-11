@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"database/sql"
@@ -11,7 +11,7 @@ import (
 
 func testDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := openDB(filepath.Join(t.TempDir(), "test.db"))
+	db, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,18 +36,18 @@ func TestInsertMessageDedupe(t *testing.T) {
 	m := Message{ID: ids.New(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
 		Kind: "text", Body: "hi", CreatedAt: 1}
 
-	inserted, err := db.insertMessage(m)
+	inserted, err := db.InsertMessage(m)
 	if err != nil || !inserted {
 		t.Fatalf("first insert: %v %v", inserted, err)
 	}
-	inserted, err = db.insertMessage(m)
+	inserted, err = db.InsertMessage(m)
 	if err != nil || inserted {
 		t.Fatalf("duplicate insert should be ignored: %v %v", inserted, err)
 	}
 
-	got, err := db.messageByID(m.ID)
+	got, err := db.MessageByID(m.ID)
 	if err != nil || got == nil {
-		t.Fatalf("messageByID: %v %v", got, err)
+		t.Fatalf("MessageByID: %v %v", got, err)
 	}
 	if got.Body != "hi" || got.SenderName != "alice" {
 		t.Fatalf("round trip: %+v", got)
@@ -60,10 +60,10 @@ func TestInsertMessageBlobRoundTrip(t *testing.T) {
 		Kind: "image", CreatedAt: 1,
 		Blob: &BlobInfo{ID: "abc123", Name: "photo.png", Size: 4242, MIME: "image/png", Origin: "10.0.0.1:8080"}}
 
-	if _, err := db.insertMessage(m); err != nil {
+	if _, err := db.InsertMessage(m); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := db.messageByID(m.ID)
+	got, _ := db.MessageByID(m.ID)
 	if got.Blob == nil {
 		t.Fatal("blob missing")
 	}
@@ -78,50 +78,50 @@ func TestMessagesAfterAndListMessages(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		id := ids.New()
 		idList = append(idList, id)
-		db.insertMessage(Message{ID: id, ChannelID: "c1", SenderID: "u1", SenderName: "a",
+		db.InsertMessage(Message{ID: id, ChannelID: "c1", SenderID: "u1", SenderName: "a",
 			Kind: "text", Body: string(rune('0' + i)), CreatedAt: int64(i)})
 	}
 	otherID := ids.New()
-	db.insertMessage(Message{ID: otherID, ChannelID: "c2", SenderID: "u1", SenderName: "a",
+	db.InsertMessage(Message{ID: otherID, ChannelID: "c2", SenderID: "u1", SenderName: "a",
 		Kind: "text", Body: "other channel", CreatedAt: 9})
 
 	// backfill is global (all channels), id-ordered: the receiver filters.
-	after, err := db.messagesAfter(idList[1], 10)
+	after, err := db.MessagesAfter(idList[1], 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(after) != 4 {
-		t.Fatalf("messagesAfter: got %d want 4", len(after))
+		t.Fatalf("MessagesAfter: got %d want 4", len(after))
 	}
 	want := []string{idList[2], idList[3], idList[4], otherID}
 	for i, m := range after {
 		if m.ID != want[i] {
-			t.Fatalf("messagesAfter order: %d is %s, want %s", i, m.ID, want[i])
+			t.Fatalf("MessagesAfter order: %d is %s, want %s", i, m.ID, want[i])
 		}
 	}
 
 	// limit
-	lim, _ := db.messagesAfter("", 2)
+	lim, _ := db.MessagesAfter("", 2)
 	if len(lim) != 2 {
-		t.Fatalf("messagesAfter limit: got %d", len(lim))
+		t.Fatalf("MessagesAfter limit: got %d", len(lim))
 	}
 
-	// listMessages: chronological, channel-scoped
-	msgs, err := db.listMessages("c1", "", 50)
+	// ListMessages: chronological, channel-scoped
+	msgs, err := db.ListMessages("c1", "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(msgs) != 5 {
-		t.Fatalf("listMessages: got %d want 5", len(msgs))
+		t.Fatalf("ListMessages: got %d want 5", len(msgs))
 	}
 	for i := 1; i < len(msgs); i++ {
 		if msgs[i].ID <= msgs[i-1].ID {
-			t.Fatal("listMessages not chronological")
+			t.Fatal("ListMessages not chronological")
 		}
 	}
 
 	// pagination with before
-	page, err := db.listMessages("c1", idList[3], 50)
+	page, err := db.ListMessages("c1", idList[3], 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,25 +135,25 @@ func TestDMChannelIDDeterministic(t *testing.T) {
 	if dmChannelID(a, b) != dmChannelID(b, a) {
 		t.Fatal("DM id must not depend on argument order")
 	}
-	lo, hi, ok := dmPair(dmChannelID(a, b))
+	lo, hi, ok := DMPair(dmChannelID(a, b))
 	if !ok {
-		t.Fatal("dmPair failed")
+		t.Fatal("DMPair failed")
 	}
 	if lo != "uuid-a" || hi != "uuid-b" {
 		t.Fatalf("pair: %s %s", lo, hi)
 	}
-	if _, _, ok := dmPair("01900000-0000-7000-8000-000000000001"); ok {
+	if _, _, ok := DMPair("01900000-0000-7000-8000-000000000001"); ok {
 		t.Fatal("text channel id must not parse as DM")
 	}
 
 	db := testDB(t)
-	ch1, err := db.getOrCreateDM("u1", "alice", "u2", "bob")
+	ch1, err := db.GetOrCreateDM("u1", "alice", "u2", "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch2, _ := db.getOrCreateDM("u2", "bob", "u1", "alice")
+	ch2, _ := db.GetOrCreateDM("u2", "bob", "u1", "alice")
 	if ch1.ID != ch2.ID {
-		t.Fatalf("getOrCreateDM not deterministic: %s vs %s", ch1.ID, ch2.ID)
+		t.Fatalf("GetOrCreateDM not deterministic: %s vs %s", ch1.ID, ch2.ID)
 	}
 	if ch1.Kind != "dm" {
 		t.Fatalf("kind: %s", ch1.Kind)
@@ -162,31 +162,31 @@ func TestDMChannelIDDeterministic(t *testing.T) {
 
 func TestCursorsAndFriends(t *testing.T) {
 	db := testDB(t)
-	if db.getCursor("p1") != "" {
+	if db.GetCursor("p1") != "" {
 		t.Fatal("fresh cursor should be empty")
 	}
-	db.setCursor("p1", "id-5")
-	db.setCursor("p1", "id-9") // overwrite, not append
-	if db.getCursor("p1") != "id-9" {
-		t.Fatalf("cursor: %s", db.getCursor("p1"))
+	db.SetCursor("p1", "id-5")
+	db.SetCursor("p1", "id-9") // overwrite, not append
+	if db.GetCursor("p1") != "id-9" {
+		t.Fatalf("cursor: %s", db.GetCursor("p1"))
 	}
 
-	db.addFriend(Friend{ID: "f1", Name: "alice", Addr: "10.0.0.1:8080"})
-	db.addFriend(Friend{ID: "f1", Name: "alice2", Addr: "10.0.0.2:8080"}) // upsert
-	f, err := db.friendByID("f1")
+	db.AddFriend(Friend{ID: "f1", Name: "alice", Addr: "10.0.0.1:8080"})
+	db.AddFriend(Friend{ID: "f1", Name: "alice2", Addr: "10.0.0.2:8080"}) // upsert
+	f, err := db.FriendByID("f1")
 	if err != nil || f == nil {
-		t.Fatalf("friendByID: %v %v", f, err)
+		t.Fatalf("FriendByID: %v %v", f, err)
 	}
 	if f.Name != "alice2" || f.Addr != "10.0.0.2:8080" || f.Online {
 		t.Fatalf("friend: %+v", f)
 	}
-	db.setFriendOnline("f1", true)
-	f, _ = db.friendByID("f1")
+	db.SetFriendOnline("f1", true)
+	f, _ = db.FriendByID("f1")
 	if !f.Online {
 		t.Fatal("online flag not set")
 	}
 	db.removeFriend("f1")
-	f, _ = db.friendByID("f1")
+	f, _ = db.FriendByID("f1")
 	if f != nil {
 		t.Fatal("friend not removed")
 	}
@@ -194,27 +194,27 @@ func TestCursorsAndFriends(t *testing.T) {
 
 func TestMetaGetOrSet(t *testing.T) {
 	db := testDB(t)
-	v, err := db.metaGetOrSet("k", "first")
+	v, err := db.MetaGetOrSet("k", "first")
 	if err != nil || v != "first" {
 		t.Fatalf("first: %q %v", v, err)
 	}
-	v, err = db.metaGetOrSet("k", "second")
+	v, err = db.MetaGetOrSet("k", "second")
 	if err != nil || v != "first" {
 		t.Fatalf("second should keep first: %q %v", v, err)
 	}
-	if db.metaGet("missing") != "" {
+	if db.MetaGet("missing") != "" {
 		t.Fatal("missing key should be empty")
 	}
 }
 
 func TestBlobsDirCreated(t *testing.T) {
-	// sanity: openDB works on a fresh data dir layout
+	// sanity: Open works on a fresh data dir layout
 	dir := t.TempDir()
 	blobs := filepath.Join(dir, "blobs")
 	if err := os.MkdirAll(blobs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	db, err := openDB(filepath.Join(dir, "cove.db"))
+	db, err := Open(filepath.Join(dir, "cove.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,17 +226,17 @@ func TestEmptyListsAreNeverNil(t *testing.T) {
 	// (friends.length on a fresh account rendered a gray screen). Every
 	// list query must return an empty slice, not nil, when it has no rows.
 	db := testDB(t)
-	if frs, err := db.listFriends(); err != nil || frs == nil {
-		t.Errorf("listFriends: %v %v", frs, err)
+	if frs, err := db.ListFriends(); err != nil || frs == nil {
+		t.Errorf("ListFriends: %v %v", frs, err)
 	}
-	if chs, err := db.listChannels(); err != nil || chs == nil {
-		t.Errorf("listChannels: %v %v", chs, err)
+	if chs, err := db.ListChannels(); err != nil || chs == nil {
+		t.Errorf("ListChannels: %v %v", chs, err)
 	}
-	if msgs, err := db.listMessages("c1", "", 50); err != nil || msgs == nil {
-		t.Errorf("listMessages: %v %v", msgs, err)
+	if msgs, err := db.ListMessages("c1", "", 50); err != nil || msgs == nil {
+		t.Errorf("ListMessages: %v %v", msgs, err)
 	}
-	if after, err := db.messagesAfter("", 50); err != nil || after == nil {
-		t.Errorf("messagesAfter: %v %v", after, err)
+	if after, err := db.MessagesAfter("", 50); err != nil || after == nil {
+		t.Errorf("MessagesAfter: %v %v", after, err)
 	}
 }
 
@@ -260,7 +260,7 @@ func TestOpenDBQuarantinesOldSchema(t *testing.T) {
 	}
 	old.Close()
 
-	db, err := openDB(path)
+	db, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,10 +268,10 @@ func TestOpenDBQuarantinesOldSchema(t *testing.T) {
 
 	// the fresh database works: a message round-trips
 	m := Message{ID: ids.New(), ChannelID: "c1", SenderID: "u1", SenderName: "alice", Kind: "text", Body: "hi", CreatedAt: 1}
-	if _, err := db.insertMessage(m); err != nil {
+	if _, err := db.InsertMessage(m); err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := db.listMessages("c1", "", 10)
+	msgs, err := db.ListMessages("c1", "", 10)
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("history after quarantine: %v %v", msgs, err)
 	}
@@ -286,22 +286,22 @@ func TestOpenDBQuarantinesOldSchema(t *testing.T) {
 func TestOpenDBFreshIsStable(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cove.db")
-	db, err := openDB(path)
+	db, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.metaSet("k", "v"); err != nil {
+	if err := db.MetaSet("k", "v"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
 
 	// reopening a current-schema db must not quarantine or lose data
-	db2, err := openDB(path)
+	db2, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db2.Close()
-	if got := db2.metaGet("k"); got != "v" {
+	if got := db2.MetaGet("k"); got != "v" {
 		t.Fatalf("meta lost across reopen: %q", got)
 	}
 	matches, _ := filepath.Glob(path + ".old-*")

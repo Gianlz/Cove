@@ -6,12 +6,13 @@ import (
 	"sync"
 
 	"cove/internal/ids"
+	"cove/internal/store"
 )
 
 // Node is one friend's cove instance: local SQLite, blob store, UI hub, and
 // the peer manager that keeps it in sync with the rest of the tailnet.
 type Node struct {
-	db       *DB
+	db       *store.DB
 	hub      *Hub
 	peers    *PeerMgr
 	blobsDir string
@@ -22,19 +23,19 @@ type Node struct {
 
 	identityMu sync.RWMutex
 	mu         sync.Mutex
-	calls      map[string]map[string]Friend
+	calls      map[string]map[string]store.Friend
 	callOwner  *UIClient
 	callRoom   string
 }
 
-func newNode(db *DB, blobsDir, announce string) *Node {
+func newNode(db *store.DB, blobsDir, announce string) *Node {
 	n := &Node{
 		db:       db,
 		blobsDir: blobsDir,
 		announce: announce,
-		userID:   db.metaGet("user_id"),
-		userName: db.metaGet("user_name"),
-		calls:    map[string]map[string]Friend{},
+		userID:   db.MetaGet("user_id"),
+		userName: db.MetaGet("user_name"),
+		calls:    map[string]map[string]store.Friend{},
 	}
 	n.hub = newHub(n)
 	n.peers = newPeerMgr(n)
@@ -67,12 +68,12 @@ func (n *Node) identity() MeUser {
 // ---- messages ----
 
 // deliverMessage stores one message and announces it if it is new.
-func (n *Node) deliverMessage(m Message, sourcePeer string) error {
+func (n *Node) deliverMessage(m store.Message, sourcePeer string) error {
 	if !channelForUser(m.ChannelID, n.identity().ID) {
 		return nil
 	}
 
-	inserted, err := n.db.insertMessage(m)
+	inserted, err := n.db.InsertMessage(m)
 	if err != nil {
 		log.Printf("store message %s: %v", m.ID, err)
 		return err
@@ -83,8 +84,8 @@ func (n *Node) deliverMessage(m Message, sourcePeer string) error {
 
 	// Lazily materialize DM channel rows we learned about only via messages
 	// (name comes from the friends table; cosmetic anyway).
-	if _, _, ok := dmPair(m.ChannelID); ok {
-		if ch, _ := n.db.channelByID(m.ChannelID); ch == nil {
+	if _, _, ok := store.DMPair(m.ChannelID); ok {
+		if ch, _ := n.db.ChannelByID(m.ChannelID); ch == nil {
 			n.acceptChannel(n.dmChannelFor(m.ChannelID))
 		}
 	}
@@ -96,13 +97,13 @@ func (n *Node) deliverMessage(m Message, sourcePeer string) error {
 
 // channelForUser reports whether userID can see activity in the channel.
 func channelForUser(chID, userID string) bool {
-	a, b, dm := dmPair(chID)
+	a, b, dm := store.DMPair(chID)
 	return !dm || userID == a || userID == b
 }
 
-func (n *Node) channelView(ch Channel) (channelOut, bool) {
+func (n *Node) channelView(ch store.Channel) (channelOut, bool) {
 	out := channelOut{Channel: ch}
-	a, b, dm := dmPair(ch.ID)
+	a, b, dm := store.DMPair(ch.ID)
 	if !dm {
 		return out, ch.Kind == "text"
 	}
@@ -115,16 +116,16 @@ func (n *Node) channelView(ch Channel) (channelOut, bool) {
 		other = b
 	}
 	out.Kind = "dm"
-	out.Peer, _ = n.db.friendByID(other)
+	out.Peer, _ = n.db.FriendByID(other)
 	if out.Peer != nil {
 		out.Name = out.Peer.Name
 	} else {
-		out.Peer = &Friend{ID: other, Name: ch.Name}
+		out.Peer = &store.Friend{ID: other, Name: ch.Name}
 	}
 	return out, true
 }
 
-func (n *Node) acceptChannel(ch Channel) bool {
+func (n *Node) acceptChannel(ch store.Channel) bool {
 	view, visible := n.channelView(ch)
 	if !visible {
 		return false
@@ -132,7 +133,7 @@ func (n *Node) acceptChannel(ch Channel) bool {
 	if view.Kind == "dm" {
 		ch = n.dmChannelFor(ch.ID)
 	}
-	inserted, err := n.db.storeChannel(ch)
+	inserted, err := n.db.StoreChannel(ch)
 	if err != nil {
 		log.Printf("store channel %s: %v", ch.ID, err)
 	}
@@ -144,25 +145,25 @@ func (n *Node) acceptChannel(ch Channel) bool {
 
 // dmChannelFor builds the DM channel row for a pair-derived id, naming it
 // after the friend who isn't me.
-func (n *Node) dmChannelFor(chID string) Channel {
-	a, b, _ := dmPair(chID)
+func (n *Node) dmChannelFor(chID string) store.Channel {
+	a, b, _ := store.DMPair(chID)
 	other := a
 	if other == n.identity().ID {
 		other = b
 	}
 	name := "direct message"
-	if f, err := n.db.friendByID(other); err == nil && f != nil {
+	if f, err := n.db.FriendByID(other); err == nil && f != nil {
 		name = f.Name
 	}
-	return Channel{ID: chID, Name: name, Kind: "dm"}
+	return store.Channel{ID: chID, Name: name, Kind: "dm"}
 }
 
 // createChannelRow makes a text channel locally, tells our own other tabs,
 // and gossips it to peers.
-func (n *Node) createChannelRow(name string) (Channel, error) {
-	ch := Channel{ID: ids.New(), Name: name, Kind: "text"}
-	if err := n.db.insertChannel(ch); err != nil {
-		return Channel{}, err
+func (n *Node) createChannelRow(name string) (store.Channel, error) {
+	ch := store.Channel{ID: ids.New(), Name: name, Kind: "text"}
+	if err := n.db.InsertChannel(ch); err != nil {
+		return store.Channel{}, err
 	}
 	n.hub.broadcastUI(map[string]any{"type": "channel.new", "channel": ch})
 	n.peers.gossipChannel(ch)
@@ -171,12 +172,12 @@ func (n *Node) createChannelRow(name string) (Channel, error) {
 
 // openDM derives (or creates) the DM channel with a friend and gossips it.
 func (n *Node) openDM(friendID string) (channelOut, error) {
-	f, err := n.db.friendByID(friendID)
+	f, err := n.db.FriendByID(friendID)
 	if err != nil || f == nil {
 		return channelOut{}, ErrNotFound
 	}
 	user := n.identity()
-	ch, err := n.db.getOrCreateDM(user.ID, user.Name, f.ID, f.Name)
+	ch, err := n.db.GetOrCreateDM(user.ID, user.Name, f.ID, f.Name)
 	if err != nil {
 		return channelOut{}, err
 	}
@@ -205,7 +206,7 @@ func (n *Node) joinCall(c *UIClient, chID string) {
 		return
 	}
 	n.callOwner, n.callRoom = c, chID
-	roster := make([]Friend, 0, len(n.calls[chID]))
+	roster := make([]store.Friend, 0, len(n.calls[chID]))
 	for _, f := range n.calls[chID] {
 		roster = append(roster, f)
 	}
@@ -248,14 +249,14 @@ func (n *Node) peerCallEvent(chID, peerID, action string) {
 		return
 	}
 	if action == "join" {
-		f, err := n.db.friendByID(peerID)
+		f, err := n.db.FriendByID(peerID)
 		if err != nil || f == nil {
 			return
 		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		if n.calls[chID] == nil {
-			n.calls[chID] = map[string]Friend{}
+			n.calls[chID] = map[string]store.Friend{}
 		}
 		if _, joined := n.calls[chID][peerID]; !joined {
 			n.calls[chID][peerID] = *f

@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"database/sql"
@@ -93,7 +93,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_id ON messages(id);
 `
 
-func openDB(path string) (*DB, error) {
+func Open(path string) (*DB, error) {
 	db, err := openFresh(path)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func quarantineDB(path string) (string, error) {
 
 // ---- meta / identity ----
 
-func (d *DB) metaGet(key string) string {
+func (d *DB) MetaGet(key string) string {
 	var v string
 	err := d.QueryRow(`SELECT value FROM meta WHERE key=?`, key).Scan(&v)
 	if err != nil {
@@ -183,17 +183,17 @@ func (d *DB) metaGet(key string) string {
 	return v
 }
 
-func (d *DB) metaSet(key, value string) error {
+func (d *DB) MetaSet(key, value string) error {
 	_, err := d.Exec(`INSERT INTO meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
 }
 
-func (d *DB) metaGetOrSet(key, value string) (string, error) {
-	cur := d.metaGet(key)
+func (d *DB) MetaGetOrSet(key, value string) (string, error) {
+	cur := d.MetaGet(key)
 	if cur != "" {
 		return cur, nil
 	}
-	if err := d.metaSet(key, value); err != nil {
+	if err := d.MetaSet(key, value); err != nil {
 		return "", err
 	}
 	return value, nil
@@ -201,7 +201,7 @@ func (d *DB) metaGetOrSet(key, value string) (string, error) {
 
 // ---- friends ----
 
-func (d *DB) addFriend(f Friend) error {
+func (d *DB) AddFriend(f Friend) error {
 	_, err := d.Exec(`INSERT INTO friends(user_id, name, addr, online) VALUES(?,?,?,?)
 		ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, addr=excluded.addr`,
 		f.ID, f.Name, f.Addr, 0)
@@ -213,7 +213,7 @@ func (d *DB) removeFriend(id string) error {
 	return err
 }
 
-func (d *DB) forgetFriend(id string) error {
+func (d *DB) ForgetFriend(id string) error {
 	tx, err := d.Begin()
 	if err != nil {
 		return err
@@ -228,7 +228,7 @@ func (d *DB) forgetFriend(id string) error {
 	return tx.Commit()
 }
 
-func (d *DB) friendByID(id string) (*Friend, error) {
+func (d *DB) FriendByID(id string) (*Friend, error) {
 	f := &Friend{}
 	var online int
 	err := d.QueryRow(`SELECT user_id, name, addr, online FROM friends WHERE user_id=?`, id).
@@ -243,7 +243,7 @@ func (d *DB) friendByID(id string) (*Friend, error) {
 	return f, nil
 }
 
-func (d *DB) listFriends() ([]Friend, error) {
+func (d *DB) ListFriends() ([]Friend, error) {
 	rows, err := d.Query(`SELECT user_id, name, addr, online FROM friends ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -262,7 +262,7 @@ func (d *DB) listFriends() ([]Friend, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) setFriendOnline(id string, online bool) error {
+func (d *DB) SetFriendOnline(id string, online bool) error {
 	v := 0
 	if online {
 		v = 1
@@ -273,7 +273,7 @@ func (d *DB) setFriendOnline(id string, online bool) error {
 
 // ---- sync cursors ----
 
-func (d *DB) getCursor(peerID string) string {
+func (d *DB) GetCursor(peerID string) string {
 	var c string
 	err := d.QueryRow(`SELECT cursor FROM cursors WHERE peer_id=?`, peerID).Scan(&c)
 	if err != nil {
@@ -282,18 +282,18 @@ func (d *DB) getCursor(peerID string) string {
 	return c
 }
 
-func (d *DB) setCursor(peerID, cursor string) {
+func (d *DB) SetCursor(peerID, cursor string) {
 	d.Exec(`INSERT INTO cursors(peer_id, cursor) VALUES(?,?)
 		ON CONFLICT(peer_id) DO UPDATE SET cursor=max(cursor, excluded.cursor)`, peerID, cursor)
 }
 
-func (d *DB) syncPosition(peerID string) *int64 {
+func (d *DB) SyncPosition(peerID string) *int64 {
 	var position int64
 	d.QueryRow(`SELECT position FROM sync_positions WHERE peer_id=?`, peerID).Scan(&position)
 	return &position
 }
 
-func (d *DB) saveSyncPosition(peerID string, position int64) error {
+func (d *DB) SaveSyncPosition(peerID string, position int64) error {
 	_, err := d.Exec(`INSERT INTO sync_positions(peer_id, position) VALUES(?,?)
 		ON CONFLICT(peer_id) DO UPDATE SET position=max(position, excluded.position)`, peerID, position)
 	return err
@@ -310,8 +310,8 @@ func dmChannelID(a, b string) string {
 	return "dm:" + a + ":" + b
 }
 
-// dmPair parses a dm channel id; ok=false for non-DM ids.
-func dmPair(chID string) (a, b string, ok bool) {
+// DMPair parses a dm channel id; ok=false for non-DM ids.
+func DMPair(chID string) (a, b string, ok bool) {
 	parts := strings.Split(chID, ":")
 	if len(parts) != 3 || parts[0] != "dm" {
 		return "", "", false
@@ -319,12 +319,12 @@ func dmPair(chID string) (a, b string, ok bool) {
 	return parts[1], parts[2], true
 }
 
-func (d *DB) insertChannel(ch Channel) error {
-	_, err := d.storeChannel(ch)
+func (d *DB) InsertChannel(ch Channel) error {
+	_, err := d.StoreChannel(ch)
 	return err
 }
 
-func (d *DB) storeChannel(ch Channel) (bool, error) {
+func (d *DB) StoreChannel(ch Channel) (bool, error) {
 	res, err := d.Exec(`INSERT INTO channels(id, name, kind) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING`,
 		ch.ID, ch.Name, ch.Kind)
 	if err != nil {
@@ -334,7 +334,7 @@ func (d *DB) storeChannel(ch Channel) (bool, error) {
 	return count != 0, err
 }
 
-func (d *DB) channelByID(id string) (*Channel, error) {
+func (d *DB) ChannelByID(id string) (*Channel, error) {
 	c := &Channel{}
 	err := d.QueryRow(`SELECT id, name, kind FROM channels WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind)
 	if err == sql.ErrNoRows {
@@ -346,7 +346,7 @@ func (d *DB) channelByID(id string) (*Channel, error) {
 	return c, nil
 }
 
-func (d *DB) listChannels() ([]Channel, error) {
+func (d *DB) ListChannels() ([]Channel, error) {
 	rows, err := d.Query(`SELECT id, name, kind FROM channels ORDER BY kind DESC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -363,13 +363,13 @@ func (d *DB) listChannels() ([]Channel, error) {
 	return out, rows.Err()
 }
 
-// getOrCreateDM derives the deterministic DM channel for a pair. The name is
+// GetOrCreateDM derives the deterministic DM channel for a pair. The name is
 // the display name of the *other* member from this node's perspective; the
 // losing side's row keeps whatever name it first learned (names are cosmetic —
 // the id is what matters for dedupe).
-func (d *DB) getOrCreateDM(myID, myName, theirID, theirName string) (Channel, error) {
+func (d *DB) GetOrCreateDM(myID, myName, theirID, theirName string) (Channel, error) {
 	ch := Channel{ID: dmChannelID(myID, theirID), Name: theirName, Kind: "dm"}
-	if err := d.insertChannel(ch); err != nil {
+	if err := d.InsertChannel(ch); err != nil {
 		return Channel{}, err
 	}
 	return ch, nil
@@ -377,9 +377,9 @@ func (d *DB) getOrCreateDM(myID, myName, theirID, theirName string) (Channel, er
 
 // ---- messages ----
 
-// insertMessage stores a message, ignoring duplicates (id is the dedupe key).
+// InsertMessage stores a message, ignoring duplicates (id is the dedupe key).
 // Returns true if the row was newly inserted.
-func (d *DB) insertMessage(m Message) (bool, error) {
+func (d *DB) InsertMessage(m Message) (bool, error) {
 	var blobID, blobName, blobMIME, blobOrigin any
 	var blobSize any
 	if m.Blob != nil {
@@ -420,7 +420,7 @@ func scanMessage(row interface {
 const messageCols = `id, channel_id, sender_id, sender_name, kind, body, created_at,
 	blob_id, blob_name, blob_size, blob_mime, blob_origin`
 
-func (d *DB) messageByID(id string) (*Message, error) {
+func (d *DB) MessageByID(id string) (*Message, error) {
 	m, err := scanMessage(d.QueryRow(`SELECT `+messageCols+` FROM messages WHERE id=?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -431,9 +431,9 @@ func (d *DB) messageByID(id string) (*Message, error) {
 	return &m, nil
 }
 
-// messagesAfter returns messages with id > afterID in id order — the backfill
+// MessagesAfter returns messages with id > afterID in id order — the backfill
 // stream. UUIDv7 ids sort chronologically as strings.
-func (d *DB) messagesAfter(afterID string, limit int) ([]Message, error) {
+func (d *DB) MessagesAfter(afterID string, limit int) ([]Message, error) {
 	rows, err := d.Query(`SELECT `+messageCols+` FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?`, afterID, limit)
 	if err != nil {
 		return nil, err
@@ -452,7 +452,7 @@ func (d *DB) messagesAfter(afterID string, limit int) ([]Message, error) {
 
 // The messages table is append-only. Row order reflects when this node
 // learned a message, even when its UUID predates the last sync.
-func (d *DB) messagesSince(position int64, limit int) ([]Message, int64, error) {
+func (d *DB) MessagesSince(position int64, limit int) ([]Message, int64, error) {
 	rows, err := d.Query(`SELECT rowid, `+messageCols+` FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?`, position, limit)
 	if err != nil {
 		return nil, position, err
@@ -469,7 +469,7 @@ func (d *DB) messagesSince(position int64, limit int) ([]Message, int64, error) 
 	return messages, position, rows.Err()
 }
 
-func (d *DB) listMessages(channelID, beforeID string, limit int) ([]Message, error) {
+func (d *DB) ListMessages(channelID, beforeID string, limit int) ([]Message, error) {
 	q := `SELECT ` + messageCols + ` FROM messages WHERE channel_id = ?`
 	args := []any{channelID}
 	if beforeID != "" {

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"cove/internal/ids"
+	"cove/internal/store"
 
 	"github.com/gorilla/websocket"
 )
@@ -22,7 +23,7 @@ type uiEvent struct {
 	Type      string          `json:"type"`
 	ChannelID string          `json:"channel_id"`
 	Body      string          `json:"body"`
-	Blob      *BlobInfo       `json:"blob"`
+	Blob      *store.BlobInfo `json:"blob"`
 	To        string          `json:"to"`
 	Data      json.RawMessage `json:"data"`
 }
@@ -200,14 +201,14 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	}
 
 	kind := "text"
-	var blob *BlobInfo
+	var blob *store.BlobInfo
 	if evt.Blob != nil {
 		// the blob must already exist on this node (uploaded via /api/upload)
 		if !n.blobExists(evt.Blob.ID) {
 			c.sendEvent(map[string]any{"type": "error", "message": "blob not found — upload again"})
 			return
 		}
-		blob = &BlobInfo{
+		blob = &store.BlobInfo{
 			ID:     evt.Blob.ID,
 			Name:   evt.Blob.Name,
 			Size:   evt.Blob.Size,
@@ -221,7 +222,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 		}
 	}
 
-	m := Message{
+	m := store.Message{
 		ID:         ids.New(),
 		ChannelID:  evt.ChannelID,
 		SenderID:   user.ID,

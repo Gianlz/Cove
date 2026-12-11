@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"cove/internal/ids"
+	"cove/internal/store"
 )
 
 func TestPeerAttachment(t *testing.T) {
@@ -18,11 +19,11 @@ func TestPeerAttachment(t *testing.T) {
 	if err := os.WriteFile(sender.blobPath(id), image, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	msg := Message{
+	msg := store.Message{
 		ID: ids.New(), ChannelID: "shared", SenderID: sender.userID,
-		Kind: "image", Blob: &BlobInfo{ID: id, Origin: sender.addr},
+		Kind: "image", Blob: &store.BlobInfo{ID: id, Origin: sender.addr},
 	}
-	if _, err := recipient.db.insertMessage(msg); err != nil {
+	if _, err := recipient.db.InsertMessage(msg); err != nil {
 		t.Fatal(err)
 	}
 	mux := recipient.mux()
@@ -33,7 +34,7 @@ func TestPeerAttachment(t *testing.T) {
 		t.Fatalf("unlinked origin: status %d", res.Code)
 	}
 
-	if err := recipient.db.addFriend(Friend{ID: sender.userID, Name: "alice", Addr: sender.addr}); err != nil {
+	if err := recipient.db.AddFriend(store.Friend{ID: sender.userID, Name: "alice", Addr: sender.addr}); err != nil {
 		t.Fatal(err)
 	}
 	res = httptest.NewRecorder()

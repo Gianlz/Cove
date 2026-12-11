@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"cove/internal/ids"
+	"cove/internal/store"
 )
 
 func TestGossipMessage(t *testing.T) {
@@ -89,14 +90,14 @@ func TestBackfillIncludesOlderUUIDLearnedLater(t *testing.T) {
 	b := newTestNode(t, "bob")
 	olderID := ids.New()
 	newerID := ids.New()
-	if _, err := a.db.insertMessage(Message{ID: newerID, ChannelID: "c1", Kind: "text", Body: "first"}); err != nil {
+	if _, err := a.db.InsertMessage(store.Message{ID: newerID, ChannelID: "c1", Kind: "text", Body: "first"}); err != nil {
 		t.Fatal(err)
 	}
 	bUI := uiConnect(t, b)
 	linkNodes(t, a, b)
 	uiWait(t, bUI, "message")
 	deadline := time.Now().Add(5 * time.Second)
-	for *b.db.syncPosition(a.userID) == 0 {
+	for *b.db.SyncPosition(a.userID) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the first batch did not save a sync position")
 		}
@@ -109,7 +110,7 @@ func TestBackfillIncludesOlderUUIDLearnedLater(t *testing.T) {
 	a.peers.mu.Unlock()
 	conn.close()
 	uiWait(t, bUI, "peer.offline")
-	if _, err := a.db.insertMessage(Message{ID: olderID, ChannelID: "c1", Kind: "text", Body: "learned later"}); err != nil {
+	if _, err := a.db.InsertMessage(store.Message{ID: olderID, ChannelID: "c1", Kind: "text", Body: "learned later"}); err != nil {
 		t.Fatal(err)
 	}
 	a.peers.spawnDialLoop(b.userID)
@@ -168,10 +169,10 @@ func TestDMFiltering(t *testing.T) {
 
 	// Carol receives neither the channel nor its message.
 	uiNoEvent(t, cUI, "message", 500*time.Millisecond)
-	if ch, _ := c.db.channelByID(chID); ch != nil {
+	if ch, _ := c.db.ChannelByID(chID); ch != nil {
 		t.Fatalf("carol stored a DM channel she is not part of: %+v", ch)
 	}
-	if msgs, _ := c.db.listMessages(chID, "", 10); len(msgs) != 0 {
+	if msgs, _ := c.db.ListMessages(chID, "", 10); len(msgs) != 0 {
 		t.Fatalf("carol stored a DM she is not part of: %+v", msgs)
 	}
 }
@@ -279,8 +280,8 @@ func TestPeerOfflinePresence(t *testing.T) {
 		a, b = b, a // swap roles so a dials
 		aUI = uiConnect(t, a)
 	}
-	a.db.addFriend(Friend{ID: b.userID, Name: b.userName, Addr: b.addr})
-	b.db.addFriend(Friend{ID: a.userID, Name: a.userName, Addr: a.addr})
+	a.db.AddFriend(store.Friend{ID: b.userID, Name: b.userName, Addr: b.addr})
+	b.db.AddFriend(store.Friend{ID: a.userID, Name: a.userName, Addr: a.addr})
 	a.peers.spawnDialLoop(b.userID)
 
 	evt := uiWait(t, aUI, "peer.online")

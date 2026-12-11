@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 
+	"cove/internal/store"
 	"cove/internal/tailscale"
 )
 
@@ -24,12 +25,12 @@ func discoverPeerAddr(input string) string {
 
 // scanTailnet scans the tailnet and probes every online device for a cove
 // node. A successful handshake links the two nodes.
-func (n *Node) scanTailnet() ([]Friend, error) {
+func (n *Node) scanTailnet() ([]store.Friend, error) {
 	peers, err := tailscale.Peers()
 	if err != nil {
 		return nil, err
 	}
-	added := []Friend{}
+	added := []store.Friend{}
 	for _, p := range peers {
 		addr := net.JoinHostPort(p.DNSName, discoverPort)
 		c, _, err := n.peers.dialOnce(addr, "")
@@ -40,7 +41,7 @@ func (n *Node) scanTailnet() ([]Friend, error) {
 		if !n.peers.register(c, false) {
 			continue
 		}
-		if f, err := n.db.friendByID(c.peerID); err == nil && f != nil {
+		if f, err := n.db.FriendByID(c.peerID); err == nil && f != nil {
 			added = append(added, *f)
 		}
 	}

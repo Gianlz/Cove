@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"cove/internal/store"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -28,7 +30,7 @@ func newTestNode(t *testing.T, name string) *testNode {
 	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	db, err := openDB(filepath.Join(dir, "test.db"))
+	db, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +57,8 @@ func newTestNode(t *testing.T, name string) *testNode {
 // other, only the lower-id side dials.
 func linkNodes(t *testing.T, a, b *testNode) {
 	t.Helper()
-	a.db.addFriend(Friend{ID: b.userID, Name: b.userName, Addr: b.addr})
-	b.db.addFriend(Friend{ID: a.userID, Name: a.userName, Addr: a.addr})
+	a.db.AddFriend(store.Friend{ID: b.userID, Name: b.userName, Addr: b.addr})
+	b.db.AddFriend(store.Friend{ID: a.userID, Name: a.userName, Addr: a.addr})
 	if a.userID < b.userID {
 		a.peers.spawnDialLoop(b.userID)
 	} else {

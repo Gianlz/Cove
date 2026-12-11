@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cove/internal/ids"
+	"cove/internal/store"
 )
 
 var blobIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -102,7 +103,7 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, BlobInfo{
+	writeJSON(w, http.StatusOK, store.BlobInfo{
 		ID:     id,
 		Name:   header.Filename,
 		Size:   written,
@@ -147,7 +148,7 @@ func (n *Node) servePeerAttachment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	msg, err := n.db.messageByID(r.PathValue("message"))
+	msg, err := n.db.MessageByID(r.PathValue("message"))
 	if err != nil {
 		log500(w, err)
 		return
@@ -156,7 +157,7 @@ func (n *Node) servePeerAttachment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	friend, err := n.db.friendByID(msg.SenderID)
+	friend, err := n.db.FriendByID(msg.SenderID)
 	if err != nil {
 		log500(w, err)
 		return

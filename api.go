@@ -7,12 +7,13 @@ import (
 	"strconv"
 	"strings"
 
+	"cove/internal/store"
 	"cove/internal/tailscale"
 )
 
 type channelOut struct {
-	Channel
-	Peer *Friend `json:"peer,omitempty"` // DM display partner
+	store.Channel
+	Peer *store.Friend `json:"peer,omitempty"` // DM display partner
 }
 
 type meOut struct {
@@ -55,7 +56,7 @@ func (n *Node) setIdentity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *Node) listFriends(w http.ResponseWriter, r *http.Request) {
-	friends, err := n.db.listFriends()
+	friends, err := n.db.ListFriends()
 	if err != nil {
 		log500(w, err)
 		return
@@ -91,7 +92,7 @@ func (n *Node) addFriendByAddr(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadGateway, "could not link friend")
 		return
 	}
-	f, err := n.db.friendByID(c.peerID)
+	f, err := n.db.FriendByID(c.peerID)
 	if err != nil {
 		log500(w, err)
 		return
@@ -118,7 +119,7 @@ func (n *Node) discover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *Node) listChannels(w http.ResponseWriter, r *http.Request) {
-	channels, err := n.db.listChannels()
+	channels, err := n.db.ListChannels()
 	if err != nil {
 		log500(w, err)
 		return
@@ -164,7 +165,7 @@ func (n *Node) history(w http.ResponseWriter, r *http.Request) {
 	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 200 {
 		limit = l
 	}
-	msgs, err := n.db.listMessages(chID, before, limit)
+	msgs, err := n.db.ListMessages(chID, before, limit)
 	if err != nil {
 		log500(w, err)
 		return
