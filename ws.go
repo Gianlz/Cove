@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"cove/internal/ids"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -220,7 +222,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	}
 
 	m := Message{
-		ID:         newID(),
+		ID:         ids.New(),
 		ChannelID:  evt.ChannelID,
 		SenderID:   user.ID,
 		SenderName: user.Name,

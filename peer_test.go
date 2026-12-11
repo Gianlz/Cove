@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"cove/internal/ids"
 )
 
 func TestGossipMessage(t *testing.T) {
@@ -85,8 +87,8 @@ func TestBackfillAfterDisconnect(t *testing.T) {
 func TestBackfillIncludesOlderUUIDLearnedLater(t *testing.T) {
 	a := newTestNode(t, "alice")
 	b := newTestNode(t, "bob")
-	olderID := newID()
-	newerID := newID()
+	olderID := ids.New()
+	newerID := ids.New()
 	if _, err := a.db.insertMessage(Message{ID: newerID, ChannelID: "c1", Kind: "text", Body: "first"}); err != nil {
 		t.Fatal(err)
 	}
@@ -238,16 +240,16 @@ func TestChannelSync(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("createChannel: %d %v", code, out)
 	}
-	newID := out["id"].(string)
+	newCh := out["id"].(string)
 
 	// b's tab hears about it live…
 	evt := uiWait(t, bUI, "channel.new")
 	ch := evt["channel"].(map[string]any)
-	if ch["name"] != "design" || ch["id"] != newID {
+	if ch["name"] != "design" || ch["id"] != newCh {
 		t.Fatalf("synced channel: %+v", ch)
 	}
 	evt = uiWait(t, cUI, "channel.new")
-	if evt["channel"].(map[string]any)["id"] != newID {
+	if evt["channel"].(map[string]any)["id"] != newCh {
 		t.Fatalf("relayed channel: %+v", evt)
 	}
 	// …and it is queryable on b
@@ -260,7 +262,7 @@ func TestChannelSync(t *testing.T) {
 		t.Fatalf("channel list is %T", list)
 	}
 	for _, raw := range arr {
-		if raw.(map[string]any)["id"] == newID {
+		if raw.(map[string]any)["id"] == newCh {
 			return // synced and queryable
 		}
 	}

@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"cove/internal/ids"
+	"cove/internal/tailscale"
 )
 
 //go:embed all:web/dist
@@ -35,7 +38,7 @@ func main() {
 	}
 	node := newNode(db, blobsDir, announce)
 
-	uiKey, err := db.metaGetOrSet("ui_key", randomHex(24))
+	uiKey, err := db.metaGetOrSet("ui_key", ids.RandomHex(24))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -69,14 +72,14 @@ func defaultAnnounce(addr string) string {
 	} else if strings.HasPrefix(addr, ":") {
 		port = addr[1:]
 	}
-	if dns, err := tailscaleSelfDNS(); err == nil && dns != "" {
+	if dns, err := tailscale.SelfDNS(); err == nil && dns != "" {
 		return dns + ":" + port
 	}
 	return "127.0.0.1:" + port
 }
 
 func uiBaseURL(listener *net.TCPAddr) string {
-	if secure := tailscaleServeURL(listener); secure != "" {
+	if secure := tailscale.ServeURL(listener); secure != "" {
 		return secure
 	}
 	host := listener.IP.String()

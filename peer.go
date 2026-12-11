@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"cove/internal/tailscale"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -361,7 +363,7 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 	}
 	m.conns[peerID] = c
 	f.Online = true
-	f.Tailnet = tailnetOnlineAddr(f.Addr, tailnetOnlineHosts())
+	f.Tailnet = tailscale.OnlineAddr(f.Addr, tailscale.OnlineHosts())
 	if newFriend {
 		n.hub.broadcastUI(map[string]any{"type": "friend.added", "friend": f})
 	}
@@ -446,7 +448,7 @@ func (m *PeerMgr) unregister(c *peerConn) {
 	c.close()
 	m.node.db.setFriendOnline(c.peerID, false)
 	if f, err := m.node.db.friendByID(c.peerID); err == nil && f != nil {
-		f.Tailnet = tailnetOnlineAddr(f.Addr, tailnetOnlineHosts())
+		f.Tailnet = tailscale.OnlineAddr(f.Addr, tailscale.OnlineHosts())
 		m.node.hub.broadcastUI(map[string]any{"type": "peer.offline", "friend": f})
 	}
 	m.node.dropPeerCalls(c.peerID)

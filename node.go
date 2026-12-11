@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log"
 	"sync"
+
+	"cove/internal/ids"
 )
 
 // Node is one friend's cove instance: local SQLite, blob store, UI hub, and
@@ -46,7 +48,7 @@ func (n *Node) setIdentityName(name string) error {
 	defer n.identityMu.Unlock()
 	id := n.userID
 	if id == "" {
-		id = newID()
+		id = ids.New()
 	}
 	if _, err := n.db.Exec(`INSERT INTO meta(key, value) VALUES('user_id', ?), ('user_name', ?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, id, name); err != nil {
@@ -158,7 +160,7 @@ func (n *Node) dmChannelFor(chID string) Channel {
 // createChannelRow makes a text channel locally, tells our own other tabs,
 // and gossips it to peers.
 func (n *Node) createChannelRow(name string) (Channel, error) {
-	ch := Channel{ID: newID(), Name: name, Kind: "text"}
+	ch := Channel{ID: ids.New(), Name: name, Kind: "text"}
 	if err := n.db.insertChannel(ch); err != nil {
 		return Channel{}, err
 	}

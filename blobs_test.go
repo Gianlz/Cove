@@ -6,18 +6,20 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"cove/internal/ids"
 )
 
 func TestPeerAttachment(t *testing.T) {
 	sender := newTestNode(t, "alice")
 	recipient := newTestNode(t, "bob")
-	id := randomHex(16)
+	id := ids.RandomHex(16)
 	image := []byte("\x89PNG\r\n\x1a\nimage data")
 	if err := os.WriteFile(sender.blobPath(id), image, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	msg := Message{
-		ID: newID(), ChannelID: "shared", SenderID: sender.userID,
+		ID: ids.New(), ChannelID: "shared", SenderID: sender.userID,
 		Kind: "image", Blob: &BlobInfo{ID: id, Origin: sender.addr},
 	}
 	if _, err := recipient.db.insertMessage(msg); err != nil {

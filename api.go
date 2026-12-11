@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"cove/internal/tailscale"
 )
 
 type channelOut struct {
@@ -58,9 +60,9 @@ func (n *Node) listFriends(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
-	hosts := tailnetOnlineHosts()
+	hosts := tailscale.OnlineHosts()
 	for i := range friends {
-		friends[i].Tailnet = tailnetOnlineAddr(friends[i].Addr, hosts)
+		friends[i].Tailnet = tailscale.OnlineAddr(friends[i].Addr, hosts)
 	}
 	writeJSON(w, http.StatusOK, friends)
 }

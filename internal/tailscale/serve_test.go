@@ -1,4 +1,4 @@
-package main
+package tailscale
 
 import (
 	"encoding/json"
@@ -31,7 +31,7 @@ func TestServeURLMatchesCoveListener(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var status tsServeStatus
+			var status serveStatus
 			if err := json.Unmarshal([]byte(tt.config), &status); err != nil {
 				t.Fatal(err)
 			}

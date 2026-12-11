@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"cove/internal/ids"
 )
 
 var blobIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -76,7 +78,7 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 		maxSize = defaultMaxImage
 	}
 
-	id := randomHex(16)
+	id := ids.RandomHex(16)
 	dst, err := os.Create(n.blobPath(id))
 	if err != nil {
 		log.Printf("blob create: %v", err)

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"cove/internal/ids"
 )
 
 func testDB(t *testing.T) *DB {
@@ -18,20 +20,20 @@ func testDB(t *testing.T) *DB {
 }
 
 func TestNewIDSortsChronologically(t *testing.T) {
-	ids := make([]string, 200)
-	for i := range ids {
-		ids[i] = newID()
+	idList := make([]string, 200)
+	for i := range idList {
+		idList[i] = ids.New()
 	}
-	for i := 1; i < len(ids); i++ {
-		if ids[i] <= ids[i-1] {
-			t.Fatalf("id %d (%s) does not sort after %d (%s)", i, ids[i], i-1, ids[i-1])
+	for i := 1; i < len(idList); i++ {
+		if idList[i] <= idList[i-1] {
+			t.Fatalf("id %d (%s) does not sort after %d (%s)", i, idList[i], i-1, idList[i-1])
 		}
 	}
 }
 
 func TestInsertMessageDedupe(t *testing.T) {
 	db := testDB(t)
-	m := Message{ID: newID(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
+	m := Message{ID: ids.New(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
 		Kind: "text", Body: "hi", CreatedAt: 1}
 
 	inserted, err := db.insertMessage(m)
@@ -54,7 +56,7 @@ func TestInsertMessageDedupe(t *testing.T) {
 
 func TestInsertMessageBlobRoundTrip(t *testing.T) {
 	db := testDB(t)
-	m := Message{ID: newID(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
+	m := Message{ID: ids.New(), ChannelID: "c1", SenderID: "u1", SenderName: "alice",
 		Kind: "image", CreatedAt: 1,
 		Blob: &BlobInfo{ID: "abc123", Name: "photo.png", Size: 4242, MIME: "image/png", Origin: "10.0.0.1:8080"}}
 
@@ -72,26 +74,26 @@ func TestInsertMessageBlobRoundTrip(t *testing.T) {
 
 func TestMessagesAfterAndListMessages(t *testing.T) {
 	db := testDB(t)
-	var ids []string
+	var idList []string
 	for i := 0; i < 5; i++ {
-		id := newID()
-		ids = append(ids, id)
+		id := ids.New()
+		idList = append(idList, id)
 		db.insertMessage(Message{ID: id, ChannelID: "c1", SenderID: "u1", SenderName: "a",
 			Kind: "text", Body: string(rune('0' + i)), CreatedAt: int64(i)})
 	}
-	otherID := newID()
+	otherID := ids.New()
 	db.insertMessage(Message{ID: otherID, ChannelID: "c2", SenderID: "u1", SenderName: "a",
 		Kind: "text", Body: "other channel", CreatedAt: 9})
 
 	// backfill is global (all channels), id-ordered: the receiver filters.
-	after, err := db.messagesAfter(ids[1], 10)
+	after, err := db.messagesAfter(idList[1], 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(after) != 4 {
 		t.Fatalf("messagesAfter: got %d want 4", len(after))
 	}
-	want := []string{ids[2], ids[3], ids[4], otherID}
+	want := []string{idList[2], idList[3], idList[4], otherID}
 	for i, m := range after {
 		if m.ID != want[i] {
 			t.Fatalf("messagesAfter order: %d is %s, want %s", i, m.ID, want[i])
@@ -119,11 +121,11 @@ func TestMessagesAfterAndListMessages(t *testing.T) {
 	}
 
 	// pagination with before
-	page, err := db.listMessages("c1", ids[3], 50)
+	page, err := db.listMessages("c1", idList[3], 50)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 3 || page[0].ID != ids[0] || page[2].ID != ids[2] {
+	if len(page) != 3 || page[0].ID != idList[0] || page[2].ID != idList[2] {
 		t.Fatalf("before pagination: %+v", page)
 	}
 }
@@ -265,7 +267,7 @@ func TestOpenDBQuarantinesOldSchema(t *testing.T) {
 	defer db.Close()
 
 	// the fresh database works: a message round-trips
-	m := Message{ID: newID(), ChannelID: "c1", SenderID: "u1", SenderName: "alice", Kind: "text", Body: "hi", CreatedAt: 1}
+	m := Message{ID: ids.New(), ChannelID: "c1", SenderID: "u1", SenderName: "alice", Kind: "text", Body: "hi", CreatedAt: 1}
 	if _, err := db.insertMessage(m); err != nil {
 		t.Fatal(err)
 	}
