@@ -3,14 +3,16 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
+	"cove/internal/logging"
 	"cove/internal/store"
 	"cove/internal/tailscale"
+	"cove/internal/telemetry"
 
 	"github.com/gorilla/websocket"
 )
@@ -67,7 +69,7 @@ func (m *PeerMgr) start() {
 	userID := m.node.identity().ID
 	friends, err := m.node.db.ListFriends()
 	if err != nil {
-		log.Printf("list friends: %v", err)
+		slog.Error("list friends failed", "component", "peer", "err", err)
 		return
 	}
 	for _, f := range friends {
@@ -118,6 +120,7 @@ func (m *PeerMgr) removeFriend(peerID string) error {
 	}
 	c := m.conns[peerID]
 	delete(m.conns, peerID)
+	telemetry.PeersConnected.Set(float64(len(m.conns)))
 	if c != nil {
 		c.close()
 	}
@@ -162,7 +165,8 @@ func (m *PeerMgr) dialLoop(peerID string, stop <-chan struct{}) {
 			backoff = m.dialBase
 			continue
 		}
-		log.Printf("dial %s: %v", f.Addr, err)
+		telemetry.PeerHandshakes.WithLabelValues("out", "error").Inc()
+		slog.Warn("peer dial failed", "component", "peer", "peer_id", peerID, "addr", f.Addr, "err", err, "retry_in", backoff.String())
 		select {
 		case <-stop:
 			return
@@ -246,7 +250,8 @@ func (m *PeerMgr) servePeer(w http.ResponseWriter, r *http.Request) {
 	user := m.node.identity()
 	if hello.Type != "hello" || hello.V != peerProtocolVersion || hello.ID == "" ||
 		user.ID == "" || hello.ID == user.ID || m.node.db.MetaGet("removed_peer:"+hello.ID) != "" {
-		log.Printf("peer from %s: bad handshake", r.RemoteAddr)
+		telemetry.PeerHandshakes.WithLabelValues("in", "rejected").Inc()
+		logging.Audit("peer.handshake", logging.Denied, "remote", r.RemoteAddr, "reason", "bad_handshake")
 		ws.Close()
 		return
 	}
@@ -333,7 +338,7 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 	}
 	f, err := n.db.FriendByID(peerID)
 	if err != nil {
-		log.Printf("friend lookup: %v", err)
+		slog.Error("friend lookup failed", "component", "peer", "peer_id", peerID, "err", err)
 		m.mu.Unlock()
 		c.close()
 		return false
@@ -357,12 +362,18 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 		err = n.db.SetFriendOnline(peerID, true)
 	}
 	if err != nil {
-		log.Printf("record friend %s: %v", peerID, err)
+		slog.Error("record friend failed", "component", "peer", "peer_id", peerID, "err", err)
 		m.mu.Unlock()
 		c.close()
 		return false
 	}
 	m.conns[peerID] = c
+	telemetry.PeersConnected.Set(float64(len(m.conns)))
+	telemetry.PeerHandshakes.WithLabelValues(map[bool]string{true: "out", false: "in"}[c.addr != ""], "ok").Inc()
+	slog.Info("peer connected", "component", "peer", "peer_id", peerID, "name", f.Name, "addr", f.Addr, "new_friend", newFriend)
+	if newFriend {
+		logging.Audit("friend.added", logging.OK, "target", peerID, "via", map[bool]string{true: "manual", false: "handshake"}[manual], "addr", f.Addr)
+	}
 	f.Online = true
 	f.Tailnet = tailscale.OnlineAddr(f.Addr, tailscale.OnlineHosts())
 	if newFriend {

@@ -3,7 +3,9 @@ package node
 import (
 	"encoding/json"
 
+	"cove/internal/logging"
 	"cove/internal/store"
+	"cove/internal/telemetry"
 )
 
 // ---- calls (roster is gossiped; media is UI-to-UI WebRTC) ----
@@ -23,6 +25,9 @@ func (n *Node) joinCall(c *UIClient, chID string) {
 		return
 	}
 	n.callOwner, n.callRoom = c, chID
+	telemetry.CallEvents.WithLabelValues("join").Inc()
+	logging.Audit("call.joined", logging.OK, "actor", n.identity().ID, "target", chID)
+	n.updateCallGauge()
 	roster := make([]store.Friend, 0, len(n.calls[chID]))
 	for _, f := range n.calls[chID] {
 		roster = append(roster, f)
@@ -40,6 +45,9 @@ func (n *Node) leaveCall(c *UIClient, chID string) {
 	}
 	chID = n.callRoom
 	n.callOwner, n.callRoom = nil, ""
+	telemetry.CallEvents.WithLabelValues("leave").Inc()
+	logging.Audit("call.left", logging.OK, "actor", n.identity().ID, "target", chID)
+	n.updateCallGauge()
 	n.mu.Unlock()
 	n.peers.gossipCall(chID, "leave")
 }
@@ -77,6 +85,7 @@ func (n *Node) peerCallEvent(chID, peerID, action string) {
 		}
 		if _, joined := n.calls[chID][peerID]; !joined {
 			n.calls[chID][peerID] = *f
+			n.updateCallGauge()
 			n.hub.broadcastUI(map[string]any{"type": "call.peer-joined", "channel_id": chID, "peer": f})
 		}
 	} else if action == "leave" {
@@ -95,7 +104,20 @@ func (n *Node) removeCallPeer(chID, peerID string) {
 	if len(n.calls[chID]) == 0 {
 		delete(n.calls, chID)
 	}
+	n.updateCallGauge()
 	n.hub.broadcastUI(map[string]any{"type": "call.peer-left", "channel_id": chID, "user_id": peerID})
+}
+
+// updateCallGauge publishes the participant count; requires n.mu.
+func (n *Node) updateCallGauge() {
+	total := 0
+	for _, room := range n.calls {
+		total += len(room)
+	}
+	if n.callOwner != nil {
+		total++
+	}
+	telemetry.CallParticipants.Set(float64(total))
 }
 
 func (n *Node) dropPeerCalls(peerID string) {

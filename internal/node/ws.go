@@ -2,7 +2,7 @@ package node
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,7 +10,9 @@ import (
 	"unicode/utf8"
 
 	"cove/internal/ids"
+	"cove/internal/logging"
 	"cove/internal/store"
+	"cove/internal/telemetry"
 
 	"github.com/gorilla/websocket"
 )
@@ -80,7 +82,7 @@ func (c *UIClient) sendJSON(b []byte, ephemeral bool) {
 	case <-c.done:
 	default:
 		if !ephemeral {
-			log.Printf("reconnecting slow UI client")
+			slog.Warn("closing slow UI client", "component", "ws")
 			c.conn.Close()
 		}
 	}
@@ -93,6 +95,14 @@ func (n *Node) ws(w http.ResponseWriter, r *http.Request) {
 	}
 	c := &UIClient{hub: n.hub, conn: conn, send: make(chan []byte, 64), done: make(chan struct{})}
 	n.sendCallRosters(c)
+	telemetry.UIClients.Inc()
+	started := time.Now()
+	logging.Audit("ui.connected", logging.OK, "actor", n.identity().ID, "remote", r.RemoteAddr)
+	defer func() {
+		telemetry.UIClients.Dec()
+		logging.Audit("ui.disconnected", logging.OK, "actor", n.identity().ID, "remote", r.RemoteAddr,
+			"duration_s", int(time.Since(started).Seconds()))
+	}()
 	go c.writePump()
 	c.readPump()
 }
@@ -146,6 +156,7 @@ func (c *UIClient) readPump() {
 		}
 		var evt uiEvent
 		if err := json.Unmarshal(data, &evt); err != nil {
+			slog.Debug("bad UI frame", "component", "ws", "err", err)
 			c.sendEvent(map[string]any{"type": "error", "message": "bad JSON"})
 			continue
 		}
@@ -196,6 +207,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	}
 	// DM channels: only the pair may post
 	if !channelForUser(evt.ChannelID, user.ID) {
+		logging.Audit("message.send", logging.Denied, "actor", user.ID, "target", evt.ChannelID, "reason", "not_dm_member")
 		c.sendEvent(map[string]any{"type": "error", "message": "not a member of this DM"})
 		return
 	}

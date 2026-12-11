@@ -3,7 +3,7 @@ package node
 import (
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"cove/internal/ids"
+	"cove/internal/logging"
 	"cove/internal/store"
+	"cove/internal/telemetry"
 )
 
 var blobIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -82,7 +84,8 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 	id := ids.RandomHex(16)
 	dst, err := os.Create(n.blobPath(id))
 	if err != nil {
-		log.Printf("blob create: %v", err)
+		slog.Error("blob create failed", "component", "blobs", "err", err)
+		telemetry.Uploads.WithLabelValues("error").Inc()
 		httpError(w, http.StatusInternalServerError, "server error")
 		return
 	}
@@ -97,12 +100,17 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if written > maxSize {
+		telemetry.Uploads.WithLabelValues("too_large").Inc()
+		logging.Audit("upload", logging.Denied, "actor", n.identity().ID, "reason", "too_large", "mime", mime, "remote", r.RemoteAddr)
 		os.Remove(n.blobPath(id))
 		httpError(w, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("file too large (max %d MB for this type)", maxSize>>20))
 		return
 	}
 
+	telemetry.Uploads.WithLabelValues("ok").Inc()
+	telemetry.UploadBytes.Add(float64(written))
+	logging.Audit("upload", logging.OK, "actor", n.identity().ID, "mime", mime, "size", written, "remote", r.RemoteAddr)
 	writeJSON(w, http.StatusOK, store.BlobInfo{
 		ID:     id,
 		Name:   header.Filename,

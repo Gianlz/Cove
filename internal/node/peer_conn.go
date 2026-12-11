@@ -2,7 +2,7 @@ package node
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -10,6 +10,7 @@ import (
 
 	"cove/internal/store"
 	"cove/internal/tailscale"
+	"cove/internal/telemetry"
 )
 
 type peerConn struct {
@@ -38,7 +39,8 @@ func (c *peerConn) sendJSON(v peerMsg) {
 	case <-c.done:
 	default:
 		if v.Type != "typing" {
-			log.Printf("reconnecting slow peer %s", c.peerID)
+			slog.Warn("closing slow peer", "component", "peer", "peer_id", c.peerID)
+			telemetry.SyncErrors.WithLabelValues("push").Inc()
 			c.close()
 		}
 	}
@@ -61,6 +63,8 @@ func (m *PeerMgr) unregister(c *peerConn) {
 		return
 	}
 	delete(m.conns, c.peerID)
+	telemetry.PeersConnected.Set(float64(len(m.conns)))
+	slog.Info("peer disconnected", "component", "peer", "peer_id", c.peerID)
 	c.close()
 	m.node.db.SetFriendOnline(c.peerID, false)
 	if f, err := m.node.db.FriendByID(c.peerID); err == nil && f != nil {
@@ -111,7 +115,8 @@ func (c *peerConn) backfill(startCursor string) {
 		}
 		msgs, err := c.mgr.node.db.MessagesAfter(cursor, batch)
 		if err != nil {
-			log.Printf("backfill from %s: %v", c.peerID, err)
+			slog.Error("backfill failed", "component", "peer", "peer_id", c.peerID, "err", err)
+			telemetry.SyncErrors.WithLabelValues("backfill").Inc()
 			return
 		}
 		if len(msgs) == 0 {
@@ -132,7 +137,8 @@ func (c *peerConn) syncMessages(position int64) {
 	for {
 		msgs, next, err := c.mgr.node.db.MessagesSince(position, batch)
 		if err != nil {
-			log.Printf("sync to %s: %v", c.peerID, err)
+			slog.Error("sync failed", "component", "peer", "peer_id", c.peerID, "err", err)
+			telemetry.SyncErrors.WithLabelValues("push").Inc()
 			c.close()
 			return
 		}

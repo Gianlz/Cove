@@ -4,7 +4,8 @@ package ids
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"log"
+	"log/slog"
+	"os"
 
 	"github.com/google/uuid"
 )
@@ -13,7 +14,8 @@ import (
 func RandomHex(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
-		log.Fatal(err)
+		slog.Error("random source failed", "err", err)
+		os.Exit(1)
 	}
 	return hex.EncodeToString(b)
 }
@@ -23,7 +25,8 @@ func RandomHex(n int) string {
 func New() string {
 	id, err := uuid.NewV7()
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("uuid generation failed", "err", err)
+		os.Exit(1)
 	}
 	return id.String()
 }

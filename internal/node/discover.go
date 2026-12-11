@@ -1,7 +1,7 @@
 package node
 
 import (
-	"log"
+	"log/slog"
 	"net"
 	"strings"
 
@@ -35,7 +35,7 @@ func (n *Node) scanTailnet() ([]store.Friend, error) {
 		addr := net.JoinHostPort(p.DNSName, discoverPort)
 		c, _, err := n.peers.dialOnce(addr, "")
 		if err != nil {
-			log.Printf("discover %s: %v", addr, err)
+			slog.Debug("discover probe failed", "component", "discover", "addr", addr, "err", err)
 			continue
 		}
 		if !n.peers.register(c, false) {

@@ -1,11 +1,13 @@
 package node
 
 import (
-	"log"
+	"log/slog"
 	"sync"
 
 	"cove/internal/ids"
+	"cove/internal/logging"
 	"cove/internal/store"
+	"cove/internal/telemetry"
 )
 
 // Node is one friend's cove instance: local SQLite, blob store, UI hub, and
@@ -69,7 +71,7 @@ func (n *Node) Start() {
 	if n.identity().ID != "" {
 		go func() {
 			if _, err := n.scanTailnet(); err != nil {
-				log.Printf("discover: %v", err)
+				slog.Warn("tailnet scan failed", "component", "discover", "err", err)
 			}
 		}()
 	}
@@ -91,12 +93,21 @@ func (n *Node) deliverMessage(m store.Message, sourcePeer string) error {
 
 	inserted, err := n.db.InsertMessage(m)
 	if err != nil {
-		log.Printf("store message %s: %v", m.ID, err)
+		slog.Error("store message failed", "component", "node", "message_id", m.ID, "err", err)
+		telemetry.SyncErrors.WithLabelValues("store").Inc()
 		return err
 	}
 	if !inserted {
 		return nil
 	}
+	origin, event := "local", "message.sent"
+	if sourcePeer != "" {
+		origin, event = "peer", "message.received"
+	}
+	telemetry.Messages.WithLabelValues(origin, m.Kind).Inc()
+	// metadata only: bodies and file names are user content and never logged
+	logging.Audit(event, logging.OK, "actor", m.SenderID, "target", m.ChannelID, "message_id", m.ID,
+		"kind", m.Kind, "body_len", len(m.Body), "has_blob", m.Blob != nil)
 
 	// Lazily materialize DM channel rows we learned about only via messages
 	// (name comes from the friends table; cosmetic anyway).
@@ -151,7 +162,7 @@ func (n *Node) acceptChannel(ch store.Channel) bool {
 	}
 	inserted, err := n.db.StoreChannel(ch)
 	if err != nil {
-		log.Printf("store channel %s: %v", ch.ID, err)
+		slog.Error("store channel failed", "component", "node", "channel_id", ch.ID, "err", err)
 	}
 	if inserted {
 		n.hub.broadcastUI(map[string]any{"type": "channel.new", "channel": view})
@@ -198,6 +209,7 @@ func (n *Node) openDM(friendID string) (channelOut, error) {
 		return channelOut{}, err
 	}
 	view := channelOut{Channel: ch, Peer: f}
+	logging.Audit("dm.opened", logging.OK, "actor", user.ID, "target", ch.ID)
 	n.hub.broadcastUI(map[string]any{"type": "channel.new", "channel": view})
 	// gossip even when the row already existed: it nudges the peer's other
 	// tabs; insertChannel dedupes on their side

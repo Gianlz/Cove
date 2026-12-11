@@ -3,9 +3,11 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"time"
+
+	"cove/internal/logging"
 
 	_ "modernc.org/sqlite"
 )
@@ -73,7 +75,8 @@ func Open(path string) (*DB, error) {
 		if qerr != nil {
 			return nil, fmt.Errorf("database incompatible and could not be moved aside: %w", qerr)
 		}
-		log.Printf("cove: %s uses an older schema — moved to %s, starting with a fresh database", path, aside)
+		slog.Warn("database uses an older schema; moved aside, starting fresh", "component", "store", "path", path, "moved_to", aside)
+		logging.Audit("db.quarantined", logging.OK, "path", path, "moved_to", aside)
 		if db, err = openFresh(path); err != nil {
 			return nil, err
 		}
