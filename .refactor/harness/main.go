@@ -81,6 +81,7 @@ func start(bin, name, port string) *node {
 		}
 	}
 	if n.key == "" {
+		cmd.Process.Kill()
 		panic("no key from " + name + ": " + logs)
 	}
 	go io.Copy(io.Discard, stderr)
