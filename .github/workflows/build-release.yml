@@ -1,6 +1,12 @@
 name: Build and release
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag to notify the broker about
+        required: true
+        type: string
   push:
     branches: [main]
     tags: ['v*']
@@ -32,7 +38,7 @@ jobs:
 
   build:
     needs: release-metadata
-    if: (!cancelled() && (needs.release-metadata.result == 'success' || needs.release-metadata.result == 'skipped'))
+    if: (!cancelled() && github.event_name != 'workflow_dispatch' && (needs.release-metadata.result == 'success' || needs.release-metadata.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
@@ -122,12 +128,16 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
+    if: |
+      !cancelled() &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.COVE_BROKER_URL != ''))
     needs: [release-metadata, build]
     runs-on: ubuntu-24.04
     environment: production
     permissions:
       contents: write
+      id-token: write
     concurrency:
       group: release-${{ github.ref }}
       cancel-in-progress: false
@@ -139,10 +149,12 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: github.event_name == 'push'
         with:
           path: artifacts
           merge-multiple: true
       - name: Generate checksums and sign release metadata
+        if: github.event_name == 'push'
         env:
           RELEASE_COMMIT: ${{ needs.release-metadata.outputs.commit }}
           RELEASE_MACOS: ${{ vars.MACOS_SIGNING_IDENTITY != '' }}
@@ -150,7 +162,7 @@ jobs:
           COVE_RELEASE_PUBLIC_KEY: ${{ vars.COVE_RELEASE_PUBLIC_KEY }}
         run: go run ./cmd/releasectl manifest artifacts
       - name: Publish GitHub Release
-        id: published
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CHANNEL: ${{ needs.release-metadata.outputs.channel }}
@@ -170,13 +182,29 @@ jobs:
               gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest --draft=false
             fi
           fi
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq 'select(.draft == false) | .id')
+      - name: Look up the published release
+        id: published
+        if: vars.COVE_BROKER_URL != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          go run ./cmd/releasectl channel "$RELEASE_TAG"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq 'select(.draft == false) | .id')
           [[ "$id" =~ ^[0-9]+$ ]]
           echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Connect to the broker tailnet
+        if: vars.COVE_BROKER_URL != '' && vars.TS_OAUTH_CLIENT_ID != '' && vars.TS_AUDIENCE != ''
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:cove-release
       - name: Notify the release broker
         if: vars.COVE_BROKER_URL != ''
         env:
           RELEASE_ID: ${{ steps.published.outputs.id }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
           COVE_BROKER_URL: ${{ vars.COVE_BROKER_URL }}
           COVE_WEBHOOK_SECRET: ${{ secrets.COVE_WEBHOOK_SECRET }}
-        run: go run ./cmd/releasectl notify "$RELEASE_ID"
+        run: GITHUB_REF_NAME="$RELEASE_TAG" go run ./cmd/releasectl notify "$RELEASE_ID"

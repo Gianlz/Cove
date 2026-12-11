@@ -52,6 +52,8 @@ The manifest carries `version`, `tag`, `channel`, `timestamp` (UTC), `commit` (f
 
 CI sends `POST /publish` with a JSON body containing `tag` and the numeric GitHub `release_id`. `X-Cove-Timestamp` is Unix seconds and `X-Cove-Signature` is the lowercase hex HMAC-SHA256 of the timestamp, a period, and the exact request body. The broker permits five minutes of clock skew. It binds the publication to the GitHub release ID, tag, draft and prerelease state, tag commit, and uploaded assets. It then verifies the signed manifest and persists the latest accepted release for its channel before broadcasting. The accepted publication is idempotent and older publications are rejected, including after a broker restart. Retries of failed validations need a fresh timestamp and signature.
 
+To resend a published release without building or publishing again, run `gh workflow run build-release.yml --ref main -f release_tag=v1.2.3`. This sends the current published release to the configured broker.
+
 When GitHub throttles requests or release metadata is temporarily unavailable, the notification step makes bounded retries. Check the broker logs for the reported GitHub retry and reset headers. Rerun the failed publish job once GitHub is available. An optional GitHub token with read access increases the API rate limit.
 
 ## Auto-update without a broker
@@ -75,6 +77,8 @@ Set these environment variables on the broker service:
 - `COVE_WEBHOOK_SECRET` is the same write credential supplied to CI.
 - `COVE_BROKER_TOKEN` is a separate read credential of at least 32 characters.
 - `COVE_GITHUB_TOKEN` optionally authenticates the broker's read-only GitHub API calls.
+
+For a private Tailscale broker, serve the loopback broker with `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8090`. Configure a GitHub OIDC federated identity with the `auth_keys` scope and `tag:cove-release`. Use the subject issued by the release workflow's `production` environment. Grant the tag access to the broker's tailnet address on TCP 8443, and set the repository variables `TS_OAUTH_CLIENT_ID`, `TS_AUDIENCE`, and `COVE_BROKER_URL`. [Tailscale workload identity federation](https://tailscale.com/docs/features/workload-identity-federation) · [GitHub OIDC subject formats](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
 
 On each installation, set `COVE_BROKER_URL` and `COVE_BROKER_TOKEN`. The same broker read token can provision multiple installations and should stay in the Go process environment. `COVE_UPDATE_CHANNEL` can explicitly select `stable` or `prerelease`. It defaults to the channel of the installed release. Channels synchronize independently. Standalone nodes install and restart automatically by default. Set `COVE_AUTO_UPDATE=0` to require confirmation. Normal SemVer precedence applies when switching channels. A development build has updates disabled without release trust configuration.
 
