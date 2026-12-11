@@ -8,7 +8,9 @@ Tools: gofmt, go vet, staticcheck (clean at the end), go test -race, knip, prett
 - store.DB.removeFriend is only called from its test (peers use forgetFriend).
 - CallPanel.jsx (864 lines) is one component with ~20 refs; Chat.jsx component body ~500 lines. Splitting into hooks/subcomponents without JS tests or browser smoke was judged unsafe.
 - Fresh clone: `go build` fails until `web/dist` exists (go:embed) — .gitignore has `!web/dist/.gitkeep` but no .gitkeep is tracked.
+## Secrets: none found in git history (no PRIVATE KEY, no key-like literals; update.key/updates/ never committed).
 ## B. Bugs / risks (reported, NOT fixed)
+Evidence for #1: e2e transcript shows node B listing alice as a friend after only A dialed it. Evidence for #2: store.Friend.Addr is set from the peer-supplied hello.Announce (peer.go register).
 1. (medium) /peer, /blobs/*, /attachments/* are keyless by design; any host that can reach :8080 can link as a friend (websocket handshake) and read blobs whose 32-hex id it knows. Relies fully on tailnet ACLs / loopback binding. Default COVE_ADDR ":8080" binds all interfaces.
 2. (medium) servePeerAttachment fetches http://<friend.Addr>/blobs/<id> where Addr is announced by the peer itself (hello.Announce). A malicious friend could point it at an internal host (SSRF to /blobs/<hex> paths only, GET).
 3. (low) UI key compared with `!=` (not constant-time) and accepted via ?key= (lands in URLs/logs/history); the WS only accepts the query key.
