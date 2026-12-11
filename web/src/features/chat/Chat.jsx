@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uploadForm } from "../../lib/api";
+import { MAX_FILE, MAX_IMAGE, hasFiles, isImage, namedCopy } from "./attachments";
+import { dayKey, dayLabel, typingLabel } from "./format";
 import Message, { fmtSize } from "./Message";
 import {
   IconArrowDown,
@@ -13,43 +15,6 @@ import {
 } from "../../components/icons";
 
 const MAX_BODY = 2000;
-const MAX_IMAGE = 25 * 1024 * 1024;
-const MAX_FILE = 2 * 1024 * 1024 * 1024;
-
-const isImage = (file) => file.type.startsWith("image/");
-
-// clipboard images arrive nameless; give them a readable timestamped one
-function namedCopy(file) {
-  if (file.name) return file;
-  const ext = file.type.split("/")[1]?.replace(/\+xml$/, "") || "png";
-  const iso = new Date(file.lastModified || Date.now()).toISOString();
-  const stamp = iso.slice(0, 10).replaceAll("-", "") + "-" + iso.slice(11, 19).replaceAll(":", "");
-  return new File([file], `pasted-${stamp}.${ext}`, { type: file.type });
-}
-
-const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-
-function dayKey(ms) {
-  const d = new Date(ms);
-  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-}
-
-function dayLabel(ms) {
-  const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(today.getDate() - 1);
-  if (dayKey(ms) === dayKey(today.getTime())) return "Today";
-  if (dayKey(ms) === dayKey(yesterday.getTime())) return "Yesterday";
-  return new Date(ms).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
-}
-
-function typingLabel(typists) {
-  if (typists.length === 1) return `${typists[0]} is typing…`;
-  if (typists.length === 2) return `${typists[0]} and ${typists[1]} are typing…`;
-  if (typists.length > 2) return `${typists.slice(0, 2).join(", ")} and ${typists.length - 2} others are typing…`;
-  return "";
-}
-
 export default function Chat({
   userID,
   friends,
