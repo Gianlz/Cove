@@ -16,8 +16,8 @@ func (n *Node) Mux(dist fs.FS) *http.ServeMux {
 	handle := func(pattern string, h http.Handler) { mux.Handle(pattern, telemetry.Instrument(pattern, h)) }
 	handleFunc := func(pattern string, h http.HandlerFunc) { handle(pattern, h) }
 
-	// keyless: tailnet-only endpoints
-	handleFunc("GET /peer", n.peers.servePeer)
+	// keyless but loopback-only (the local browser's <img>/<a> can't send the key);
+	// friends never reach these: peers talk QUIC, not HTTP
 	handleFunc("GET /blobs/", n.serveBlob)
 	handleFunc("GET /attachments/{message}/{blob}", n.servePeerAttachment)
 
@@ -25,9 +25,10 @@ func (n *Node) Mux(dist fs.FS) *http.ServeMux {
 	handleFunc("GET /api/me", n.requireKey(n.me))
 	handleFunc("POST /api/identity", n.requireKey(n.setIdentity))
 	handleFunc("GET /api/friends", n.requireKey(n.listFriends))
-	handleFunc("POST /api/friends", n.requireKey(n.addFriendByAddr))
+	handleFunc("GET /api/contact", n.requireKey(n.myContact))
+	handleFunc("POST /api/contact/rotate", n.requireKey(n.rotateContact))
+	handleFunc("POST /api/friends", n.requireKey(n.addFriendByCode))
 	handleFunc("DELETE /api/friends/{id}", n.requireKey(n.removeFriend))
-	handleFunc("POST /api/discover", n.requireKey(n.discover))
 	handleFunc("GET /api/channels", n.requireKey(n.listChannels))
 	handleFunc("POST /api/channels", n.requireKey(n.createChannel))
 	handleFunc("GET /api/channels/{id}/messages", n.requireKey(n.history))

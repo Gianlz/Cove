@@ -9,7 +9,6 @@ import (
 
 	"cove/internal/logging"
 	"cove/internal/store"
-	"cove/internal/tailscale"
 )
 
 type channelOut struct {
@@ -18,8 +17,9 @@ type channelOut struct {
 }
 
 type meOut struct {
-	User     *MeUser `json:"user"`
-	Announce string  `json:"announce"`
+	User        *MeUser  `json:"user"`
+	Fingerprint string   `json:"fingerprint"`
+	Addrs       []string `json:"addrs"`
 }
 
 type MeUser struct {
@@ -33,7 +33,7 @@ func (n *Node) me(w http.ResponseWriter, r *http.Request) {
 	if u.ID == "" {
 		u = nil // first run: onboarding will create the identity
 	}
-	writeJSON(w, http.StatusOK, meOut{User: u, Announce: n.announce})
+	writeJSON(w, http.StatusOK, meOut{User: u, Fingerprint: n.ident.Fingerprint, Addrs: n.selfAddrs()})
 }
 
 func (n *Node) setIdentity(w http.ResponseWriter, r *http.Request) {
@@ -63,41 +63,46 @@ func (n *Node) listFriends(w http.ResponseWriter, r *http.Request) {
 		log500(w, err)
 		return
 	}
-	hosts := tailscale.OnlineHosts()
-	for i := range friends {
-		friends[i].Tailnet = tailscale.OnlineAddr(friends[i].Addr, hosts)
-	}
 	writeJSON(w, http.StatusOK, friends)
 }
 
-// addFriendByAddr dials a manually entered address, handshakes, and adds the
-// friend. Fallback for tailnets where the CLI isn't installed.
-func (n *Node) addFriendByAddr(w http.ResponseWriter, r *http.Request) {
+// myContact returns this node's contact code for friends to paste.
+func (n *Node) myContact(w http.ResponseWriter, r *http.Request) {
+	if n.identity().ID == "" {
+		httpError(w, http.StatusConflict, "set a username first")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": encodeCard(n.card()), "fingerprint": n.ident.Fingerprint, "addrs": n.selfAddrs()})
+}
+
+// rotateContact revokes all shared codes by replacing the invite token.
+func (n *Node) rotateContact(w http.ResponseWriter, r *http.Request) {
+	if _, err := n.rotateInvite(); err != nil {
+		log500(w, err)
+		return
+	}
+	n.myContact(w, r)
+}
+
+// addFriendByCode links a friend from their pasted contact code. Both sides
+// paste each other's code; the connection then comes up by itself.
+func (n *Node) addFriendByCode(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Addr string `json:"addr"`
+		Code string `json:"code"`
 	}
 	if err := jsonDecode(r, &body); err != nil {
 		httpError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	addr := discoverPeerAddr(body.Addr)
-	if addr == "" {
-		httpError(w, http.StatusBadRequest, "addr required")
-		return
-	}
-	c, _, err := n.peers.dialOnce(addr, "")
+	card, err := parseCard(body.Code)
 	if err != nil {
-		logging.Audit("friend.add", logging.Failed, "actor", n.identity().ID, "addr", addr, "err", err.Error(), "remote", logging.Host(r.RemoteAddr))
-		httpError(w, http.StatusBadGateway, "could not reach a cove node at "+addr+": "+err.Error())
+		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !n.peers.register(c, true) {
-		httpError(w, http.StatusBadGateway, "could not link friend")
-		return
-	}
-	f, err := n.db.FriendByID(c.peerID)
+	f, err := n.addContact(card, true)
 	if err != nil {
-		log500(w, err)
+		logging.Audit("friend.add", logging.Failed, "actor", n.identity().ID, "err", err.Error(), "remote", logging.Host(r.RemoteAddr))
+		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, f)
@@ -112,17 +117,6 @@ func (n *Node) removeFriend(w http.ResponseWriter, r *http.Request) {
 	}
 	logging.Audit("friend.removed", logging.OK, "actor", n.identity().ID, "target", id, "remote", logging.Host(r.RemoteAddr))
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (n *Node) discover(w http.ResponseWriter, r *http.Request) {
-	added, err := n.scanTailnet()
-	if err != nil {
-		slog.Warn("tailnet scan failed", "err", err)
-		httpError(w, http.StatusBadGateway, "tailscale status failed: "+err.Error())
-		return
-	}
-	logging.Audit("friend.discover", logging.OK, "actor", n.identity().ID, "added", len(added), "remote", logging.Host(r.RemoteAddr))
-	writeJSON(w, http.StatusOK, map[string]any{"added": added})
 }
 
 func (n *Node) listChannels(w http.ResponseWriter, r *http.Request) {

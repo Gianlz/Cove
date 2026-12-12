@@ -16,18 +16,18 @@ func TestGossipMessage(t *testing.T) {
 	aUI := uiConnect(t, a)
 	bUI := uiConnect(t, b)
 
-	aUI.WriteJSON(map[string]any{"type": "message", "channel_id": "c1", "body": "hello tailnet"})
+	aUI.WriteJSON(map[string]any{"type": "message", "channel_id": "c1", "body": "hello friend"})
 
 	// sender's own tab gets the echo…
 	evt := uiWait(t, aUI, "message")
 	msg := evt["message"].(map[string]any)
-	if msg["body"] != "hello tailnet" {
+	if msg["body"] != "hello friend" {
 		t.Fatalf("echo body: %v", msg["body"])
 	}
 	// …and the peer's tab gets it live via gossip
 	evt = uiWait(t, bUI, "message")
 	msg = evt["message"].(map[string]any)
-	if msg["body"] != "hello tailnet" || msg["sender_name"] != "alice" {
+	if msg["body"] != "hello friend" || msg["sender_name"] != "alice" {
 		t.Fatalf("gossiped message: %+v", msg)
 	}
 }
@@ -131,12 +131,13 @@ func TestRemovedPeerCanBeAddedManually(t *testing.T) {
 		t.Fatalf("remove friend: %d", code)
 	}
 	uiWait(t, aUI, "peer.offline")
-	if c, _, err := a.peers.dialOnce(b.addr, b.userID); err == nil {
+	fb, _ := a.db.FriendByID(b.userID)
+	if c, err := a.peers.dialOnce(*fb); err == nil {
 		c.close()
 		t.Fatal("removed peer was able to reconnect")
 	}
 
-	code, f := apiObj(t, b, "POST", "/api/friends", map[string]string{"addr": a.addr})
+	code, f := apiObj(t, b, "POST", "/api/friends", map[string]string{"code": encodeCard(a.card())})
 	if code != 200 || f["id"] != a.userID {
 		t.Fatalf("re-add: %d %v", code, f)
 	}
@@ -280,9 +281,8 @@ func TestPeerOfflinePresence(t *testing.T) {
 		a, b = b, a // swap roles so a dials
 		aUI = uiConnect(t, a)
 	}
-	a.db.AddFriend(store.Friend{ID: b.userID, Name: b.userName, Addr: b.addr})
-	b.db.AddFriend(store.Friend{ID: a.userID, Name: a.userName, Addr: a.addr})
-	a.peers.spawnDialLoop(b.userID)
+	b.introduce(t, a)
+	a.introduce(t, b)
 
 	evt := uiWait(t, aUI, "peer.online")
 	f := evt["friend"].(map[string]any)

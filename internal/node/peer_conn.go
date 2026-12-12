@@ -4,22 +4,20 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sync"
-	"time"
 
-	"github.com/gorilla/websocket"
-
+	"cove/internal/p2p"
 	"cove/internal/store"
-	"cove/internal/tailscale"
 	"cove/internal/telemetry"
 )
 
 type peerConn struct {
 	mgr           *PeerMgr
-	conn          *websocket.Conn
+	conn          *p2p.Conn
 	peerID        string
 	peerName      string
-	addr          string // dial address (dialer side only)
-	announce      string // address they announced in hello
+	outbound      bool     // we dialed them
+	helloAddrs    []string // addresses they advertised in hello
+	helloSeq      int64
 	helloCursor   string // their cursor for us: backfill start
 	helloPosition *int64
 	helloChannels []store.Channel
@@ -68,7 +66,7 @@ func (m *PeerMgr) unregister(c *peerConn) {
 	c.close()
 	m.node.db.SetFriendOnline(c.peerID, false)
 	if f, err := m.node.db.FriendByID(c.peerID); err == nil && f != nil {
-		f.Tailnet = tailscale.OnlineAddr(f.Addr, tailscale.OnlineHosts())
+		f.Online = false
 		m.node.hub.broadcastUI(map[string]any{"type": "peer.offline", "friend": f})
 	}
 	m.node.dropPeerCalls(c.peerID)
@@ -76,30 +74,27 @@ func (m *PeerMgr) unregister(c *peerConn) {
 }
 
 func (c *peerConn) writePump() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer func() {
-		ticker.Stop()
-		c.mgr.unregister(c)
-	}()
+	defer c.mgr.unregister(c)
 	for {
 		select {
-		case msg, ok := <-c.send:
-			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if !ok {
-				c.conn.WriteMessage(websocket.CloseMessage, nil)
-				return
-			}
-			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
-				return
-			}
-		case <-ticker.C:
-			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+		case msg := <-c.send:
+			if err := c.conn.WriteFrame(msg); err != nil {
 				return
 			}
 		case <-c.done:
 			return
 		}
+	}
+}
+
+// acceptStreams serves blob-fetch streams the friend opens on this link.
+func (c *peerConn) acceptStreams() {
+	for {
+		s, err := c.conn.AcceptStream(c.conn.Context())
+		if err != nil {
+			return
+		}
+		go c.mgr.node.serveBlobStream(c.peerID, s)
 	}
 }
 
@@ -182,14 +177,8 @@ func (c *peerConn) sendBatch(msgs []store.Message, position *int64) bool {
 
 func (c *peerConn) readPump() {
 	defer c.mgr.unregister(c)
-	c.conn.SetReadLimit(8 << 20) // batches of 200 messages
-	c.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-	c.conn.SetPongHandler(func(string) error {
-		c.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-		return nil
-	})
 	for {
-		_, data, err := c.conn.ReadMessage()
+		data, err := c.conn.ReadFrame()
 		if err != nil {
 			return
 		}
