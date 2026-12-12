@@ -40,7 +40,10 @@ func main() {
 
 	addr := getEnv("COVE_ADDR", "127.0.0.1:8080")     // browser UI (TCP, loopback by default)
 	peerAddr := getEnv("COVE_PEER_ADDR", "[::]:8080") // friends (QUIC/UDP over IPv6)
-	dataDir := getEnv("COVE_DATA", "./data")
+	dataDir := os.Getenv("COVE_DATA")
+	if dataDir == "" {
+		dataDir = defaultDataDir()
+	}
 	instance, _ := os.Hostname()
 	if instance == "" {
 		instance = "cove"
@@ -56,6 +59,9 @@ func main() {
 	}
 	defer closeLog()
 
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		logging.Fatal("create data dir", err, "dir", dataDir)
+	}
 	blobsDir := filepath.Join(dataDir, "blobs")
 	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		logging.Fatal("create data dir", err, "dir", blobsDir)
@@ -133,6 +139,26 @@ func main() {
 	if err := http.Serve(served, n.Mux(dist)); err != nil {
 		logging.Fatal("http server stopped", err)
 	}
+}
+
+// defaultDataDir picks where identity, UI key, friends and messages live.
+// A ./data folder with a database in the launch directory keeps being used
+// (existing installs and launch.sh); otherwise a fixed per-user folder, so
+// starting cove from a different directory never creates a fresh identity.
+func defaultDataDir() string {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		cfg = ""
+	}
+	return pickDataDir(".", cfg)
+}
+
+func pickDataDir(cwd, userConfigDir string) string {
+	legacy := filepath.Join(cwd, "data")
+	if _, err := os.Stat(filepath.Join(legacy, "cove.db")); err == nil || userConfigDir == "" {
+		return legacy
+	}
+	return filepath.Join(userConfigDir, "cove")
 }
 
 func getEnv(key, def string) string {

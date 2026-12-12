@@ -51,9 +51,13 @@ loopback only (`COVE_ADDR`), which also gives you microphone and camera access.
   the UI key either way.
 - First run asks for a username (stored locally), then you link friends (see
   *Networking* below).
-- Data lives in `./data` (SQLite db + `blobs/`). Set `COVE_DATA` to move it.
+- Data (SQLite db + `blobs/`, your identity and UI key) lives in a fixed per-user
+  folder (`~/.config/cove`, `~/Library/Application Support/cove`, or
+  `%AppData%\cove`), so it does not matter where you start Cove from. A `./data`
+  folder that already holds a database in the launch directory keeps being
+  used. Set `COVE_DATA` to choose another place.
 - Env vars: `COVE_ADDR` (UI, default `127.0.0.1:8080`), `COVE_PEER_ADDR`
-  (friends, QUIC/UDP, default `[::]:8080`), `COVE_DATA` (default `./data`),
+  (friends, QUIC/UDP, default `[::]:8080`), `COVE_DATA` (see above),
   `COVE_UI_TLS=0` (plain http UI instead of HTTPS), `COVE_AUTO_INTRODUCE=0` (don't
   introduce your friends to each other).
 
