@@ -2,9 +2,9 @@
 
 A small Discord-like chat app for your friends: text channels, DMs, images,
 and voice/video calls with screen sharing. Serverless — every friend runs
-the same Go binary as a peer node, and the nodes talk to each other over a
-[Tailscale](https://tailscale.com) tailnet. No accounts, no invite codes, no
-central server. One SQLite file per node; one React SPA embedded in the binary.
+the same Go binary as a peer node, and the nodes talk to each other directly
+over IPv6 (QUIC, mutually authenticated, with UDP hole punching). No accounts,
+no central server, no VPN. One SQLite file per node; one React SPA embedded in the binary.
 
 ## Build
 
@@ -27,28 +27,35 @@ go build -o release/cove .
 ./release/cove
 ```
 
-The log prints your announce address, your **UI key**, and a ready-to-open
-URL:
+The log prints your fingerprint, your global IPv6 addresses, your **UI key**,
+and a ready-to-open URL:
 
 ```
-cove node listening on :8080 (data: ./data)
-  announce: my-laptop.tailnet-1234.ts.net:8080
+cove node: UI on 127.0.0.1:8080, peers on udp [::]:8080 (data: ./data)
+  fingerprint: 4q7z…
+  reachable at: [2001:db8:1::42]:8080
   UI key:   8f2c…
   open:     http://127.0.0.1:8080/?key=8f2c…
 ```
 
 Open that URL once. The app stores the key in the browser and strips it from
-the address bar. The key gates the UI, API, and WebSocket. Paste it into the
-app if you open it on a different browser or device.
+the address bar. The key gates the UI, API, and WebSocket. The UI listens on
+loopback only (`COVE_ADDR`), which also gives you microphone and camera access.
 
-- Open the UI on `127.0.0.1` for local microphone and camera access. For
-  access from another tailnet device, configure HTTPS on the Cove host with
-  `tailscale serve --bg 8080`. On subsequent launches, Cove prints the
-  HTTPS URL when Serve points to its listener.
-- First run asks for a username (stored locally), then links friends.
+- Microphone and camera need a secure context: `http://127.0.0.1` / `localhost`
+  qualify, other addresses do not. To open the UI from another device or by
+  hostname, set `COVE_ADDR=:8080` to listen beyond loopback. The UI is served over
+  HTTPS by default with an auto-generated self-signed certificate stored in
+  the data dir (accept the browser warning once per device); `COVE_UI_TLS=0`
+  switches to plain http. The UI is gated by
+  the UI key either way.
+- First run asks for a username (stored locally), then you link friends (see
+  *Networking* below).
 - Data lives in `./data` (SQLite db + `blobs/`). Set `COVE_DATA` to move it.
-- Env vars: `COVE_ADDR` (default `:8080`), `COVE_DATA` (default `./data`),
-  `COVE_ANNOUNCE` (default: your tailnet DNS name, else `127.0.0.1:<port>`).
+- Env vars: `COVE_ADDR` (UI, default `127.0.0.1:8080`), `COVE_PEER_ADDR`
+  (friends, QUIC/UDP, default `[::]:8080`), `COVE_DATA` (default `./data`),
+  `COVE_UI_TLS=0` (plain http UI instead of HTTPS), `COVE_AUTO_INTRODUCE=0` (don't
+  introduce your friends to each other).
 
 ## Logs, metrics and audit
 
@@ -80,25 +87,43 @@ deploy/observability/observability.sh status | stop | logs <service>
 Dashboards **Cove / Overview**, **Cove / Logs** and **Cove / Audit** plus alert
 rules are provisioned automatically. Everything listens on loopback only.
 `observability.sh systemd-install` writes optional `systemd --user` units.
-Each node only sees its own logs; nothing crosses the tailnet.
+Each node only sees its own logs; nothing is sent to friends.
 
-## Tailscale: the network, identity, and security boundary
+## Networking: direct IPv6 P2P
 
-1. Install tailscale on every machine and join the same tailnet.
-2. Make sure the ACL allows traffic between friends (e.g. `*:*` within your
-   tailnet group, or at least TCP 8080).
-3. Start cove. That's it.
+**Requirements:** a global IPv6 address on every node (check the startup log;
+most home ISPs provide one even behind IPv4 CGNAT) and outbound UDP. There is
+no IPv4 fallback and no relay: a friend without IPv6 cannot connect.
 
-cove announces its tailnet DNS name and probes every online tailnet device
-for another cove node (`tailscale status --json`). Friends found this way are
-added automatically — on first run (Scan button) and on every startup. The
-manual "add friend by address" field is the fallback for tailnets where the
-CLI isn't installed. Removing a friend keeps your existing history. To
-reconnect with that friend, add their address again.
+1. **One link is enough.** In *Settings → Friends*, copy your invite code and
+   send it to a friend. When they paste it, they connect to you and you do
+   nothing: you accept them automatically, and they are introduced to all of
+   your friends (and your friends to them), so the group becomes one mesh.
+   The code holds your user id, key fingerprint, current IPv6 addresses, and a
+   secret invite token.
+2. **Authentication.** Every node has an ed25519 identity and every link is
+   QUIC + mutual TLS 1.3. The joiner pins your key from the code; you pin
+   theirs when they present your invite token. A caller with neither a pinned
+   key nor the token is dropped before anything is processed, and a friend
+   cannot claim another friend's user id. Removing a friend un-pins them.
+3. **Treat the invite code like a key to the group.** Anyone holding it can
+   join, and the new person is introduced to everyone. If it leaks, use
+   *New code* (revokes the old one; friends stay connected). Set
+   `COVE_AUTO_INTRODUCE=0` to stop introducing your friends to each other.
+4. **Firewalls.** Node traffic uses one UDP socket (default port 8080). Once
+   two friends know each other, both sides punch toward each other, which
+   stateful home-router IPv6 firewalls accept without opening ports. The
+   *first* contact is different: you have to reach someone who has never heard
+   of you, and they cannot punch toward you yet. If their router drops
+   unsolicited inbound UDP, the join stalls: allow inbound UDP on the Cove
+   port, or have them paste your code too (then both sides punch).
+5. **Address changes.** When your IPv6 prefix changes, Cove tells connected
+   friends, and they relay it to each other. If you were offline during a
+   change and no mutual friend was online, paste a fresh code.
 
-Once two nodes have each other's address, the node with the lower user id
-dials the other; reconnection is automatic with backoff. Messages, channels,
-call invitations, and WebRTC signaling sync between nodes.
+Upgrading from the Tailscale version: your history and friends list stay, but
+friends show *re-link needed* until you exchange codes again. Tailscale is no
+longer used or needed.
 
 ## How data moves
 
@@ -108,12 +133,12 @@ call invitations, and WebRTC signaling sync between nodes.
 - **Typing indicators** are ephemeral pulses gossiped between peers — never
   stored, and they fade a few seconds after typing stops.
 - **Images/files** are stored on the node that sent them
-  (`data/blobs/<id>`); the recipient's Cove node fetches linked friends'
-  attachments for the browser. If the sender's node is offline, the blob is unavailable
-  until it comes back. Caps: 25 MB images, 2 GB files.
+  (`data/blobs/<id>`); your node fetches friends' attachments for the browser
+  over the encrypted peer link (resumable). If the sender is offline the app shows
+  that; if they deleted the file it says so. Caps: 25 MB images, 2 GB files.
 - **Calls** are mesh WebRTC (audio-first, 2–5 people): one peer connection
-  per participant, signaling through your own node. No STUN needed — the
-  tailnet provides the routes. Screen sharing, green talking rings, and
+  per participant, signaling through your own node. No STUN needed — peers
+  have global IPv6 addresses. Screen sharing, green talking rings, and
   floating/resizable video tiles (Hyprland-style) included.
 
 ## Systemd (optional)
@@ -123,7 +148,8 @@ call invitations, and WebRTC signaling sync between nodes.
 ```ini
 [Unit]
 Description=cove chat node
-After=network.target tailscaled.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 ExecStart=%h/Documents/cove/release/cove
@@ -154,7 +180,7 @@ filtering, and call signaling with in-process peers.
 main.go                  startup wiring: env, embedded UI, listener
 internal/node/           node core: HTTP API, UI websocket, peer sync, calls, blobs
 internal/store/          SQLite persistence and the shared models
-internal/tailscale/      tailscale CLI wrappers (status, peers, serve URL)
+internal/p2p/            node identity, pinned mutual-TLS over QUIC, IPv6 address discovery
 internal/ids/            UUIDv7 and random-hex id helpers
 web/src/
   App.jsx                app shell: boot, websocket, routing between views

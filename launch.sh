@@ -7,7 +7,7 @@
 #   ./launch.sh --no-obs     only build and run Cove (no Grafana stack)
 #   ./launch.sh stop         stop the observability stack
 #
-# Extra env (COVE_ADDR, COVE_DATA, COVE_ANNOUNCE, COVE_LOG_LEVEL, ...) is passed to Cove.
+# Extra env (COVE_UI_TLS (0 = plain http), COVE_ADDR, COVE_DATA, COVE_PEER_ADDR, COVE_LOG_LEVEL, ...) is passed to Cove.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"

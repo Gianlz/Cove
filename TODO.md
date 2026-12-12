@@ -13,7 +13,7 @@
     - Offline: informar quando o seeder estiver offline.
         
     
-- Verificar estabilidade e sincronização do Tailscale e dos dados.
+- Verificar estabilidade da conexão P2P IPv6 (QUIC + hole punching) e a sincronização dos dados.
     
 - Implementar sistema robusto de logs, com Grafana se possível. [feito]
     
