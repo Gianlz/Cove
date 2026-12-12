@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
 	"log/slog"
@@ -21,12 +22,22 @@ import (
 	"cove/internal/store"
 	"cove/internal/telemetry"
 	"cove/internal/uicert"
+	"cove/internal/update"
 )
 
 //go:embed all:web/dist
 var distFS embed.FS
 
 func main() {
+	// `cove --version` is also how a downloaded update proves what it is
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(update.Version)
+		return
+	}
+	// update first: if a newer release exists this replaces the binary and
+	// restarts into it, otherwise it returns immediately
+	update.Run()
+
 	addr := getEnv("COVE_ADDR", "127.0.0.1:8080")     // browser UI (TCP, loopback by default)
 	peerAddr := getEnv("COVE_PEER_ADDR", "[::]:8080") // friends (QUIC/UDP over IPv6)
 	dataDir := getEnv("COVE_DATA", "./data")
