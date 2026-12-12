@@ -42,6 +42,17 @@ export default function Chat({
     userID,
   });
 
+  // focus the composer whenever a channel or DM is opened, so you can just
+  // type. Skipped on touch devices (it would pop the keyboard up) and when
+  // something else already holds focus.
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el || window.matchMedia?.("(pointer: coarse)").matches) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== el && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    el.focus({ preventScroll: true });
+  }, [channel.id]);
+
   // grow the composer with the text, capped at the CSS max-h
   useEffect(() => {
     const el = taRef.current;

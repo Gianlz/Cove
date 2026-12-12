@@ -22,7 +22,7 @@
 
 - Permitir envio de imagens coladas via CTRL + V pressionando Enter.
     
-- Adicionar autofocus nos inputs.
+- Adicionar autofocus nos inputs. [feito]
     
 - Implementar Command Palette (CTRL + K).
     

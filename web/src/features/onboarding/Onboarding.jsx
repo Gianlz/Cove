@@ -162,6 +162,7 @@ export default function Onboarding({ onDone }) {
                 onChange={(e) => setCode(e.target.value)}
                 placeholder="Paste a friend's invite code to join"
                 aria-label="Friend's contact code"
+                autoFocus
               />
               <button
                 type="submit"
