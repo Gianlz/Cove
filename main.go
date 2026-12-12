@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"embed"
 	"io/fs"
 	"log"
@@ -18,25 +19,26 @@ import (
 	"cove/internal/logging"
 	"cove/internal/node"
 	"cove/internal/store"
-	"cove/internal/tailscale"
 	"cove/internal/telemetry"
+	"cove/internal/uicert"
 )
 
 //go:embed all:web/dist
 var distFS embed.FS
 
 func main() {
-	addr := getEnv("COVE_ADDR", ":8080")
+	addr := getEnv("COVE_ADDR", "127.0.0.1:8080")     // browser UI (TCP, loopback by default)
+	peerAddr := getEnv("COVE_PEER_ADDR", "[::]:8080") // friends (QUIC/UDP over IPv6)
 	dataDir := getEnv("COVE_DATA", "./data")
-	announce := os.Getenv("COVE_ANNOUNCE")
-	if announce == "" {
-		announce = defaultAnnounce(addr)
+	instance, _ := os.Hostname()
+	if instance == "" {
+		instance = "cove"
 	}
 
 	// Structured logging (COVE_LOG_LEVEL/FORMAT/FILE). The startup banner
 	// below stays on plain stderr: it prints the UI key.
 	logCfg := logging.FromEnv(os.Getenv)
-	logCfg.Instance = announce
+	logCfg.Instance = instance
 	closeLog, err := logging.Setup(logCfg, os.Stderr)
 	if err != nil {
 		log.Fatal(err)
@@ -54,13 +56,18 @@ func main() {
 	}
 	defer db.Close()
 
-	n := node.New(db, blobsDir, announce)
+	n, err := node.New(db, blobsDir)
+	if err != nil {
+		logging.Fatal("create node", err)
+	}
+	n.SetAutoIntroduce(os.Getenv("COVE_AUTO_INTRODUCE") != "0")
 
 	uiKey, err := db.MetaGetOrSet("ui_key", ids.RandomHex(24))
 	if err != nil {
 		logging.Fatal("load ui key", err)
 	}
 	n.SetUIKey(uiKey)
+	useTLS := os.Getenv("COVE_UI_TLS") != "0" // HTTPS unless COVE_UI_TLS=0
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		logging.Fatal("listen", err, "addr", addr)
@@ -72,13 +79,21 @@ func main() {
 		}
 		defer stop()
 	}
+	if err := n.StartP2P(peerAddr); err != nil {
+		logging.Fatal("peer listener", err, "addr", peerAddr)
+	}
 	n.Start()
 
-	log.Printf("cove node listening on %s (data: %s)", addr, dataDir)
-	log.Printf("  announce: %s", announce)
+	log.Printf("cove node: UI on %s, peers on udp %s (data: %s)", addr, peerAddr, dataDir)
+	log.Printf("  fingerprint: %s", n.Fingerprint())
+	if addrs := n.SelfAddrs(); len(addrs) > 0 {
+		log.Printf("  reachable at: %s", strings.Join(addrs, ", "))
+	} else {
+		log.Printf("  WARNING: no global IPv6 address found — friends cannot reach you (IPv6 is required)")
+	}
 	log.Printf("  UI key:   %s", uiKey)
-	log.Printf("  open:     %s/?key=%s", uiBaseURL(listener.Addr().(*net.TCPAddr)), uiKey)
-	slog.Info("node started", "addr", addr, "data_dir", dataDir, "log_level", logCfg.Level.String(),
+	log.Printf("  open:     %s/?key=%s", uiBaseURL(listener.Addr().(*net.TCPAddr), useTLS), uiKey)
+	slog.Info("node started", "addr", addr, "peer_addr", peerAddr, "data_dir", dataDir, "log_level", logCfg.Level.String(),
 		"log_file", logCfg.File, "metrics_addr", os.Getenv("COVE_METRICS_ADDR"))
 	dist, err := fs.Sub(distFS, "web/dist")
 	if err != nil {
@@ -94,7 +109,17 @@ func main() {
 		closeLog()
 		os.Exit(0)
 	}()
-	if err := http.Serve(listener, n.Mux(dist)); err != nil {
+	var served net.Listener = listener
+	if useTLS {
+		dns, ips := uicert.Names()
+		cert, err := uicert.Load(dataDir, dns, ips)
+		if err != nil {
+			logging.Fatal("ui certificate", err)
+		}
+		served = tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		log.Printf("  UI is HTTPS with a self-signed certificate: accept the browser warning once per device")
+	}
+	if err := http.Serve(served, n.Mux(dist)); err != nil {
 		logging.Fatal("http server stopped", err)
 	}
 }
@@ -106,28 +131,14 @@ func getEnv(key, def string) string {
 	return def
 }
 
-// defaultAnnounce derives the reachable host:port: the tailnet DNS name when
-// tailscale is installed, else loopback. The port comes from COVE_ADDR.
-func defaultAnnounce(addr string) string {
-	port := "8080"
-	if _, p, err := net.SplitHostPort(addr); err == nil {
-		port = p
-	} else if strings.HasPrefix(addr, ":") {
-		port = addr[1:]
-	}
-	if dns, err := tailscale.SelfDNS(); err == nil && dns != "" {
-		return dns + ":" + port
-	}
-	return "127.0.0.1:" + port
-}
-
-func uiBaseURL(listener *net.TCPAddr) string {
-	if secure := tailscale.ServeURL(listener); secure != "" {
-		return secure
-	}
+func uiBaseURL(listener *net.TCPAddr, useTLS bool) string {
 	host := listener.IP.String()
 	if listener.IP.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(listener.Port))
+	scheme := "http://"
+	if useTLS {
+		scheme = "https://"
+	}
+	return scheme + net.JoinHostPort(host, strconv.Itoa(listener.Port))
 }

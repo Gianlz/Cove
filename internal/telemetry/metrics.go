@@ -46,6 +46,15 @@ var (
 	PeerHandshakes = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "cove_peer_handshakes_total", Help: "Peer handshakes by direction (in|out) and result (ok|rejected|error).",
 	}, []string{"direction", "result"})
+	PunchAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "cove_punch_attempts_total", Help: "NAT/firewall hole-punch rounds toward offline friends, by result (dial_ok|dial_failed|punch_sent|no_addrs).",
+	}, []string{"result"})
+	BlobBytesServed = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "cove_blob_bytes_served_total", Help: "Blob bytes sent to friends over peer streams.",
+	})
+	PeerAddrs = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "cove_peer_addrs", Help: "Global IPv6 addresses this node currently advertises.",
+	})
 	Messages = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "cove_messages_total", Help: "Messages stored, by origin (local|peer) and kind (text|image|file).",
 	}, []string{"origin", "kind"})
@@ -71,13 +80,13 @@ func init() {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		HTTPRequests, HTTPDuration, HTTPInFlight, HTTPPanics, AuthFailures, UIClients,
-		PeersConnected, PeerHandshakes, Messages, SyncErrors, Uploads, UploadBytes,
+		PeersConnected, PeerHandshakes, PunchAttempts, PeerAddrs, BlobBytesServed, Messages, SyncErrors, Uploads, UploadBytes,
 		CallParticipants, CallEvents,
 	)
 }
 
 // Serve exposes /metrics (and /healthz) on addr. It is a separate listener on
-// purpose: the main mux is reachable by tailnet peers, metrics are not for them.
+// purpose: the main mux is the browser UI, metrics are not for it.
 // Bind it to loopback unless a scraper on another host needs it.
 func Serve(addr string) (shutdown func(), err error) {
 	ln, err := net.Listen("tcp", addr)

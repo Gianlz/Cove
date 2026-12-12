@@ -4,14 +4,14 @@ const SECTION = "px-2 font-ui text-xs font-semibold uppercase tracking-widest te
 
 const STATUS = {
   online: { cls: "bg-ok", label: "online — in cove" },
-  tailnet: { cls: "bg-warn", label: "on the tailnet — not in cove" },
+  relink: { cls: "bg-warn", label: "re-link needed: exchange contact codes again" },
   offline: { cls: "bg-mute", label: "offline" },
 };
 
 // Discord-style presence: a dot cut into the avatar's bottom-right corner.
 // ring-deep punches it out of the avatar so it reads as an overlay.
 const StatusBadge = ({ friend }) => {
-  const s = !friend ? STATUS.offline : friend.online ? STATUS.online : friend.tailnet ? STATUS.tailnet : STATUS.offline;
+  const s = !friend ? STATUS.offline : friend.online ? STATUS.online : friend.needs_relink ? STATUS.relink : STATUS.offline;
   return (
     <span title={s.label} className={"absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-deep " + s.cls} />
   );

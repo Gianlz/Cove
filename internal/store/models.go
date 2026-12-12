@@ -1,13 +1,13 @@
 package store
 
 type Friend struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Addr   string `json:"addr"`
-	Online bool   `json:"online"` // running the cove app right now
-	// Tailnet is not stored: the API fills it from live `tailscale status`
-	// (device reachable on the tailnet, cove app maybe closed).
-	Tailnet bool `json:"tailnet"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Pubkey      string   `json:"pubkey"`       // pinned TLS fingerprint; "" = legacy friend, needs re-link
+	Addrs       []string `json:"addrs"`        // "[v6]:port" strings, newest known set
+	AddrsSeq    int64    `json:"-"`            // version of Addrs; higher wins
+	Online      bool     `json:"online"`       // connected right now
+	NeedsRelink bool     `json:"needs_relink"` // Pubkey == ""; filled by the store readers
 }
 
 type Channel struct {
@@ -21,7 +21,7 @@ type BlobInfo struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	MIME   string `json:"mime"`
-	Origin string `json:"origin"` // announce address of the node that holds the bytes
+	Origin string `json:"origin"` // user id of the node that holds the bytes
 }
 
 type Message struct {

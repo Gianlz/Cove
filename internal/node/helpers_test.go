@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -21,7 +23,7 @@ import (
 type testNode struct {
 	*Node
 	srv  *httptest.Server
-	addr string // host:port peers dial
+	addr string // host:port of the HTTP/UI listener
 }
 
 func newTestNode(t *testing.T, name string) *testNode {
@@ -37,34 +39,46 @@ func newTestNode(t *testing.T, name string) *testNode {
 	}
 	t.Cleanup(func() { db.Close() })
 
-	node := New(db, blobsDir, "placeholder")
+	node, err := New(db, blobsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	node.uiKey = "key-" + name
+	node.allowLocal = true
 	if err := node.setIdentityName(name); err != nil {
 		t.Fatal(err)
 	}
 
 	srv := httptest.NewServer(node.Mux(fstest.MapFS{}))
 	t.Cleanup(srv.Close)
-	node.announce = strings.TrimPrefix(srv.URL, "http://")
 
 	node.peers.dialBase = 20 * time.Millisecond
+	node.peers.punchEvery = 50 * time.Millisecond
+	if err := node.StartP2P("127.0.0.1:0"); err != nil {
+		t.Fatalf("p2p listen: %v", err)
+	}
+	p2pAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(node.P2PPort()))
+	node.addrsFn = func() []string { return []string{p2pAddr} }
 	node.peers.start()
 	t.Cleanup(node.peers.close)
 
-	return &testNode{Node: node, srv: srv, addr: node.announce}
+	return &testNode{Node: node, srv: srv, addr: strings.TrimPrefix(srv.URL, "http://")}
 }
 
-// linkNodes connects two test nodes the way production does: both know each
-// other, only the lower-id side dials.
+// introduce makes a trust a's contact card, like pasting their code.
+func (tn *testNode) introduce(t *testing.T, other *testNode) {
+	t.Helper()
+	if _, err := tn.addContact(other.card(), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// linkNodes connects two test nodes the way production does: each pastes the
+// other's contact code; the lower-id side dials, the other punches.
 func linkNodes(t *testing.T, a, b *testNode) {
 	t.Helper()
-	a.db.AddFriend(store.Friend{ID: b.userID, Name: b.userName, Addr: b.addr})
-	b.db.AddFriend(store.Friend{ID: a.userID, Name: a.userName, Addr: a.addr})
-	if a.userID < b.userID {
-		a.peers.spawnDialLoop(b.userID)
-	} else {
-		b.peers.spawnDialLoop(a.userID)
-	}
+	a.introduce(t, b)
+	b.introduce(t, a)
 	waitConnected(t, a, b)
 	waitConnected(t, b, a)
 }

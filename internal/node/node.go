@@ -3,21 +3,24 @@ package node
 import (
 	"log/slog"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"cove/internal/ids"
 	"cove/internal/logging"
+	"cove/internal/p2p"
 	"cove/internal/store"
 	"cove/internal/telemetry"
 )
 
 // Node is one friend's cove instance: local SQLite, blob store, UI hub, and
-// the peer manager that keeps it in sync with the rest of the tailnet.
+// the peer manager that keeps it in sync with friends over direct IPv6 links.
 type Node struct {
 	db       *store.DB
 	hub      *Hub
 	peers    *PeerMgr
 	blobsDir string
-	announce string // host:port this node is reachable at (tailnet)
+	ident    *p2p.Identity
 	userID   string // UUIDv7, generated on first run
 	userName string
 	uiKey    string // local UI token, printed in the startup log
@@ -27,21 +30,93 @@ type Node struct {
 	calls      map[string]map[string]store.Friend
 	callOwner  *UIClient
 	callRoom   string
+
+	// p2p knobs (tests override)
+	addrsFn       func() []string // nil = detect global IPv6
+	allowLocal    bool            // accept loopback addrs (tests only)
+	autoIntroduce bool            // swap contact cards between friends
+	selfSeq       atomic.Int64    // version of our advertised address set
 }
 
-// New builds a node over an open database and blob directory.
-func New(db *store.DB, blobsDir, announce string) *Node {
-	n := &Node{
-		db:       db,
-		blobsDir: blobsDir,
-		announce: announce,
-		userID:   db.MetaGet("user_id"),
-		userName: db.MetaGet("user_name"),
-		calls:    map[string]map[string]store.Friend{},
+// New builds a node over an open database and blob directory. The node's
+// ed25519 identity is created on first run.
+func New(db *store.DB, blobsDir string) (*Node, error) {
+	ident, err := p2p.LoadIdentity(db.MetaGet, db.MetaSet)
+	if err != nil {
+		return nil, err
 	}
+	n := &Node{
+		db:            db,
+		blobsDir:      blobsDir,
+		ident:         ident,
+		userID:        db.MetaGet("user_id"),
+		userName:      db.MetaGet("user_name"),
+		calls:         map[string]map[string]store.Friend{},
+		autoIntroduce: true,
+	}
+	n.selfSeq.Store(time.Now().UnixMilli())
 	n.hub = newHub(n)
 	n.peers = newPeerMgr(n)
-	return n
+	return n, nil
+}
+
+// Fingerprint is this node's pinned-key fingerprint.
+func (n *Node) Fingerprint() string { return n.ident.Fingerprint }
+
+// SetAutoIntroduce toggles swapping contact cards between friends.
+func (n *Node) SetAutoIntroduce(on bool) { n.autoIntroduce = on }
+
+// StartP2P binds the QUIC/UDP peer listener (e.g. "[::]:8080"). Call before
+// Start.
+func (n *Node) StartP2P(bind string) error {
+	tr, err := p2p.Listen(n.ident, bind)
+	if err != nil {
+		return err
+	}
+	n.peers.tr = tr
+	return nil
+}
+
+// P2PPort is the bound UDP port (0 before StartP2P).
+func (n *Node) P2PPort() int {
+	if n.peers.tr == nil {
+		return 0
+	}
+	return n.peers.tr.Port()
+}
+
+// SelfAddrs exposes the advertised address set (startup banner).
+func (n *Node) SelfAddrs() []string { return n.selfAddrs() }
+
+// watchAddrs re-checks our addresses and gossips changes (prefix rotation,
+// new privacy address) to friends.
+func (n *Node) watchAddrs(every time.Duration) {
+	last := n.selfAddrs()
+	telemetry.PeerAddrs.Set(float64(len(last)))
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-n.peers.stopped:
+			return
+		case <-t.C:
+		}
+		cur := n.selfAddrs()
+		if len(cur) == len(last) {
+			same := true
+			for i := range cur {
+				same = same && cur[i] == last[i]
+			}
+			if same {
+				continue
+			}
+		}
+		last = cur
+		n.selfSeq.Store(time.Now().UnixMilli())
+		telemetry.PeerAddrs.Set(float64(len(cur)))
+		slog.Info("addresses changed", "component", "p2p", "addrs", len(cur))
+		n.peers.announceAddrs()
+	}
 }
 
 // setIdentityName stores the username picked during onboarding (first run
@@ -64,17 +139,10 @@ func (n *Node) setIdentityName(name string) error {
 // SetUIKey sets the local UI token that gates the API and UI socket.
 func (n *Node) SetUIKey(key string) { n.uiKey = key }
 
-// Start brings up peer connections and, when an identity exists, scans the
-// tailnet for friends in the background.
+// Start brings up peer connections and the address watcher.
 func (n *Node) Start() {
 	n.peers.start()
-	if n.identity().ID != "" {
-		go func() {
-			if _, err := n.scanTailnet(); err != nil {
-				slog.Warn("tailnet scan failed", "component", "discover", "err", err)
-			}
-		}()
-	}
+	go n.watchAddrs(30 * time.Second)
 }
 
 func (n *Node) identity() MeUser {

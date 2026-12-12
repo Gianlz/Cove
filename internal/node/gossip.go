@@ -91,4 +91,8 @@ func (m *PeerMgr) close() {
 	for _, c := range conns {
 		c.close()
 	}
+	m.cancel()
+	if m.tr != nil {
+		m.tr.Close()
+	}
 }

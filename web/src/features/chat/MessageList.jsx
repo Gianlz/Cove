@@ -73,7 +73,6 @@ export default function MessageList({
                 <Message
                   msg={m}
                   isOwn={m.sender_id === userID}
-                  peerAddr={m.blob ? friends.find((f) => f.id === m.sender_id)?.addr : undefined}
                   grouped={grouped}
                   onOpenLightbox={onOpenLightbox}
                 />

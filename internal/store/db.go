@@ -25,7 +25,10 @@ CREATE TABLE IF NOT EXISTS friends (
 	user_id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
 	addr TEXT NOT NULL DEFAULT '',
-	online INTEGER NOT NULL DEFAULT 0
+	online INTEGER NOT NULL DEFAULT 0,
+	pubkey TEXT NOT NULL DEFAULT '',
+	addrs TEXT NOT NULL DEFAULT '[]',
+	addrs_seq INTEGER NOT NULL DEFAULT 0
 );
 -- per-peer backfill cursor: highest message id received via that peer
 CREATE TABLE IF NOT EXISTS cursors (
@@ -92,7 +95,49 @@ func openFresh(path string) (*DB, error) {
 	if _, err := sqlDB.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if err := migrateFriends(sqlDB); err != nil {
+		return nil, fmt.Errorf("migrate friends: %w", err)
+	}
 	return &DB{sqlDB}, nil
+}
+
+// migrateFriends adds the columns introduced after the original friends
+// table (pubkey, addrs, addrs_seq). Idempotent: missing columns only.
+func migrateFriends(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(friends)`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	adds := []struct{ col, stmt string }{
+		{"pubkey", `ALTER TABLE friends ADD COLUMN pubkey TEXT NOT NULL DEFAULT ''`},
+		{"addrs", `ALTER TABLE friends ADD COLUMN addrs TEXT NOT NULL DEFAULT '[]'`},
+		{"addrs_seq", `ALTER TABLE friends ADD COLUMN addrs_seq INTEGER NOT NULL DEFAULT 0`},
+	}
+	for _, a := range adds {
+		if have[a.col] {
+			continue
+		}
+		if _, err := db.Exec(a.stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // schemaCompatible: a messages table without sender_id belongs to the old

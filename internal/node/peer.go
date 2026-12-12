@@ -2,33 +2,33 @@ package node
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
-	"net"
-	"net/http"
 	"sync"
 	"time"
 
 	"cove/internal/logging"
+	"cove/internal/p2p"
 	"cove/internal/store"
-	"cove/internal/tailscale"
 	"cove/internal/telemetry"
-
-	"github.com/gorilla/websocket"
 )
 
-const peerProtocolVersion = 1
+const peerProtocolVersion = 2
 
-var peerUpgrader = websocket.Upgrader{ReadBufferSize: 1 << 20}
-
-// peerMsg is the single envelope for everything exchanged on /peer; unused
-// fields stay zero per message type.
+// peerMsg is the single envelope for everything exchanged on the control
+// stream; unused fields stay zero per message type.
 type peerMsg struct {
 	Type      string          `json:"type"`
 	V         int             `json:"v,omitempty"`
 	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name,omitempty"`
-	Announce  string          `json:"announce,omitempty"`
+	Pubkey    string          `json:"pubkey,omitempty"`
+	Invite    string          `json:"invite,omitempty"` // hello: the callee's invite token
+	Addrs     []string        `json:"addrs,omitempty"`
+	Seq       int64           `json:"seq,omitempty"`
+	Card      *Card           `json:"card,omitempty"`
 	Cursor    string          `json:"cursor,omitempty"`
 	Position  *int64          `json:"position,omitempty"`
 	Channels  []store.Channel `json:"channels,omitempty"`
@@ -43,30 +43,38 @@ type peerMsg struct {
 
 type PeerMgr struct {
 	node    *Node
+	tr      *p2p.Transport // nil until Node.StartP2P
 	mu      sync.Mutex
 	conns   map[string]*peerConn     // peer user id -> live connection
 	loops   map[string]chan struct{} // peer user id -> dial-loop stop chan
 	stopped chan struct{}            // whole-manager stop (tests/shutdown)
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	// dialBase is the initial reconnect backoff; tests shrink it.
 	dialBase time.Duration
+	// punchEvery is how often the non-dialing side punches toward a friend.
+	punchEvery time.Duration
 }
 
 func newPeerMgr(n *Node) *PeerMgr {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &PeerMgr{
-		node:     n,
-		conns:    map[string]*peerConn{},
-		loops:    map[string]chan struct{}{},
-		stopped:  make(chan struct{}),
-		dialBase: time.Second,
+		node:       n,
+		conns:      map[string]*peerConn{},
+		loops:      map[string]chan struct{}{},
+		stopped:    make(chan struct{}),
+		ctx:        ctx,
+		cancel:     cancel,
+		dialBase:   time.Second,
+		punchEvery: 2 * time.Second,
 	}
 }
 
 // start marks all friends offline (flags are stale across runs) and spawns a
-// dial loop for every friend whose user id is higher than mine — the
-// deterministic dialer rule: only one side ever initiates.
+// connection loop for every linked friend. The lower user id dials; the
+// higher one punches, so exactly one side ever initiates.
 func (m *PeerMgr) start() {
-	userID := m.node.identity().ID
 	friends, err := m.node.db.ListFriends()
 	if err != nil {
 		slog.Error("list friends failed", "component", "peer", "err", err)
@@ -74,9 +82,12 @@ func (m *PeerMgr) start() {
 	}
 	for _, f := range friends {
 		m.node.db.SetFriendOnline(f.ID, false)
-		if userID != "" && userID < f.ID {
+		if f.Pubkey != "" {
 			m.spawnDialLoop(f.ID)
 		}
+	}
+	if m.tr != nil {
+		go m.acceptLoop()
 	}
 }
 
@@ -129,6 +140,20 @@ func (m *PeerMgr) removeFriend(peerID string) error {
 	return nil
 }
 
+func (m *PeerMgr) wait(stop <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-stop:
+		return false
+	case <-m.stopped:
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// dialLoop keeps one friend connected. Lower id: dial with backoff. Higher
+// id: send punch datagrams so the dialer's packets are admitted by our
+// stateful firewall, and wait for the inbound connection.
 func (m *PeerMgr) dialLoop(peerID string, stop <-chan struct{}) {
 	backoff := m.dialBase
 	for {
@@ -147,32 +172,36 @@ func (m *PeerMgr) dialLoop(peerID string, stop <-chan struct{}) {
 			backoff = m.dialBase
 			continue
 		}
-		// re-read the address every attempt: manual adds can change it
+		// re-read every attempt: gossip updates the address set
 		f, err := m.node.db.FriendByID(peerID)
-		if err != nil || f == nil || f.Addr == "" {
-			select {
-			case <-stop:
+		if err != nil || f == nil || f.Pubkey == "" || len(f.Addrs) == 0 || m.tr == nil {
+			telemetry.PunchAttempts.WithLabelValues("no_addrs").Inc()
+			if !m.wait(stop, backoff) {
 				return
-			case <-m.stopped:
-				return
-			case <-time.After(backoff):
 			}
 			continue
 		}
-		c, _, err := m.dialOnce(f.Addr, peerID)
+		// the lower id dials; a joiner holding an invite dials too (the other
+		// side doesn't know us yet, so it can't dial or punch toward us)
+		if m.node.identity().ID > peerID && m.node.db.MetaGet("invite_for:"+peerID) == "" {
+			telemetry.PunchAttempts.WithLabelValues("punch_sent").Add(float64(m.tr.Punch(f.Addrs)))
+			if !m.wait(stop, m.punchEvery) {
+				return
+			}
+			continue
+		}
+		c, err := m.dialOnce(*f)
 		if err == nil {
-			m.register(c, false)
+			telemetry.PunchAttempts.WithLabelValues("dial_ok").Inc()
+			m.register(c)
 			backoff = m.dialBase
 			continue
 		}
+		telemetry.PunchAttempts.WithLabelValues("dial_failed").Inc()
 		telemetry.PeerHandshakes.WithLabelValues("out", "error").Inc()
-		slog.Warn("peer dial failed", "component", "peer", "peer_id", peerID, "addr", f.Addr, "err", err, "retry_in", backoff.String())
-		select {
-		case <-stop:
+		slog.Warn("peer dial failed", "component", "peer", "peer_id", peerID, "addrs", len(f.Addrs), "err", err, "retry_in", backoff.String())
+		if !m.wait(stop, backoff) {
 			return
-		case <-m.stopped:
-			return
-		case <-time.After(backoff):
 		}
 		if backoff < 15*time.Second {
 			backoff *= 2
@@ -180,124 +209,175 @@ func (m *PeerMgr) dialLoop(peerID string, stop <-chan struct{}) {
 	}
 }
 
-// dialOnce opens a peer connection and performs the hello handshake. The
-// cursor we send is our sync position for *them* (known: peerID). Callers
-// that don't keep the conn (discovery probes) close it themselves.
-func (m *PeerMgr) dialOnce(addr, peerID string) (*peerConn, *peerMsg, error) {
+// helloFor builds our hello for a known peer: sync cursors addressed to them.
+func (m *PeerMgr) helloFor(peerID string) peerMsg {
 	user := m.node.identity()
-	if user.ID == "" {
-		return nil, nil, &peerErr{"set a username first"}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ws, _, err := websocket.DefaultDialer.DialContext(ctx, "ws://"+addr+"/peer", nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	hello := peerMsg{
+	return peerMsg{
 		Type:     "hello",
 		V:        peerProtocolVersion,
 		ID:       user.ID,
 		Name:     user.Name,
-		Announce: m.node.announce,
+		Addrs:    m.node.selfAddrs(),
+		Seq:      m.node.selfSeq.Load(),
+		Invite:   m.node.db.MetaGet("invite_for:" + peerID),
 		Cursor:   m.node.db.GetCursor(peerID),
 		Position: m.node.db.SyncPosition(peerID),
 		Channels: channelList(m.node.db, peerID),
 	}
-	if err := ws.WriteJSON(hello); err != nil {
-		ws.Close()
-		return nil, nil, err
-	}
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var theirHello peerMsg
-	if err := ws.ReadJSON(&theirHello); err != nil {
-		ws.Close()
-		return nil, nil, err
-	}
-	ws.SetReadDeadline(time.Time{})
-	if theirHello.Type != "hello" || theirHello.V != peerProtocolVersion || theirHello.ID == "" ||
-		theirHello.ID == user.ID || (peerID != "" && theirHello.ID != peerID) {
-		ws.Close()
-		return nil, nil, errBadPeer
-	}
-	c := m.newConn(ws, &theirHello)
-	c.addr = addr
-	return c, &theirHello, nil
 }
 
-var errBadPeer = &peerErr{"not a cove node (bad handshake)"}
+func readHello(c *p2p.Conn) (*peerMsg, error) {
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer c.SetReadDeadline(time.Time{})
+	raw, err := c.ReadFrame()
+	if err != nil {
+		return nil, err
+	}
+	var h peerMsg
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return nil, err
+	}
+	if h.Type != "hello" || h.V != peerProtocolVersion || h.ID == "" {
+		return nil, errBadPeer
+	}
+	return &h, nil
+}
+
+func writeHello(c *p2p.Conn, h peerMsg) error {
+	b, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	return c.WriteFrame(b)
+}
+
+// dialOnce connects to a linked friend and performs the hello handshake. The
+// TLS layer already proved the remote holds the pinned key; the hello must
+// then claim exactly that friend's user id.
+func (m *PeerMgr) dialOnce(f store.Friend) (*peerConn, error) {
+	user := m.node.identity()
+	if user.ID == "" {
+		return nil, &peerErr{"set a username first"}
+	}
+	if m.tr == nil {
+		return nil, &peerErr{"p2p transport not running"}
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
+	defer cancel()
+	pc, err := m.tr.Dial(ctx, f.Addrs, f.Pubkey)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeHello(pc, m.helloFor(f.ID)); err != nil {
+		pc.Close()
+		return nil, err
+	}
+	their, err := readHello(pc)
+	if err != nil {
+		pc.Close()
+		return nil, err
+	}
+	if their.ID != f.ID || their.ID == user.ID {
+		pc.Close()
+		return nil, errBadPeer
+	}
+	return m.newConn(pc, their, true), nil
+}
+
+var errBadPeer = &peerErr{"not the expected cove node (bad handshake)"}
 
 type peerErr struct{ msg string }
 
 func (e *peerErr) Error() string { return e.msg }
 
-// servePeer accepts an inbound peer connection; the first frame must be a
-// hello, answered with our own (carrying our cursor for them — only now do we
-// know who is calling). Unknown senders are auto-added as friends: the
-// tailnet is the trust boundary.
-func (m *PeerMgr) servePeer(w http.ResponseWriter, r *http.Request) {
-	ws, err := peerUpgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var hello peerMsg
-	if err := ws.ReadJSON(&hello); err != nil {
-		ws.Close()
-		return
-	}
-	ws.SetReadDeadline(time.Time{})
-	user := m.node.identity()
-	if hello.Type != "hello" || hello.V != peerProtocolVersion || hello.ID == "" ||
-		user.ID == "" || hello.ID == user.ID || m.node.db.MetaGet("removed_peer:"+hello.ID) != "" {
-		telemetry.PeerHandshakes.WithLabelValues("in", "rejected").Inc()
-		logging.Audit("peer.handshake", logging.Denied, "remote", logging.Host(r.RemoteAddr), "reason", "bad_handshake")
-		ws.Close()
-		return
-	}
-	out := peerMsg{
-		Type:     "hello",
-		V:        peerProtocolVersion,
-		ID:       user.ID,
-		Name:     user.Name,
-		Announce: m.node.announce,
-		Cursor:   m.node.db.GetCursor(hello.ID),
-		Position: m.node.db.SyncPosition(hello.ID),
-		Channels: channelList(m.node.db, hello.ID),
-	}
-	if err := ws.WriteJSON(out); err != nil {
-		ws.Close()
-		return
-	}
-	c := m.newConn(ws, &hello)
-	if host, port, err := net.SplitHostPort(c.announce); err == nil {
-		if remote, _, err := net.SplitHostPort(r.RemoteAddr); err == nil &&
-			(host == "localhost" || net.ParseIP(host).IsLoopback()) && !net.ParseIP(remote).IsLoopback() {
-			c.announce = net.JoinHostPort(remote, port)
+// acceptLoop serves inbound peer links. Only pinned friends get past TLS.
+func (m *PeerMgr) acceptLoop() {
+	for {
+		pc, err := m.tr.Accept(m.ctx)
+		if err != nil {
+			if m.ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				return
+			}
+			select {
+			case <-m.stopped:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			continue
 		}
+		go m.serveConn(pc)
 	}
-	m.register(c, false)
 }
 
-func (m *PeerMgr) newConn(ws *websocket.Conn, hello *peerMsg) *peerConn {
+// serveConn completes an inbound handshake: the pinned fingerprint identifies
+// the friend, and the hello must agree with it (no spoofed user ids).
+func (m *PeerMgr) serveConn(pc *p2p.Conn) {
+	n := m.node
+	reject := func(reason string) {
+		telemetry.PeerHandshakes.WithLabelValues("in", "rejected").Inc()
+		logging.Audit("peer.handshake", logging.Denied, "remote", pc.RemoteAddr().Addr().String(), "reason", reason)
+		pc.Close()
+	}
+	pc.LimitFrame(256 << 10) // pre-auth: keep the hello small
+	hello, err := readHello(pc)
+	if err != nil {
+		reject("bad_handshake")
+		return
+	}
+	user := n.identity()
+	if user.ID == "" || hello.ID == user.ID {
+		reject("bad_handshake")
+		return
+	}
+	f, err := n.db.FriendByPubkey(pc.Fingerprint)
+	if err != nil {
+		reject("internal")
+		return
+	}
+	if f == nil {
+		// Unknown key: admitted only with this node's invite token, which
+		// pins the caller as a new friend.
+		tok := n.inviteToken()
+		if tok == "" || subtle.ConstantTimeCompare([]byte(hello.Invite), []byte(tok)) != 1 {
+			reject("not_pinned")
+			return
+		}
+		card := Card{ID: hello.ID, Name: hello.Name, Pubkey: pc.Fingerprint, Addrs: hello.Addrs, Seq: hello.Seq}
+		if f, err = n.addContactVia(card, "invite"); err != nil || f == nil {
+			reject("invite_refused")
+			return
+		}
+	}
+	if hello.ID != f.ID || n.db.MetaGet("removed_peer:"+hello.ID) != "" {
+		reject("id_mismatch")
+		return
+	}
+	pc.LimitFrame(0)
+	if err := writeHello(pc, m.helloFor(f.ID)); err != nil {
+		pc.Close()
+		return
+	}
+	m.register(m.newConn(pc, hello, false))
+}
+
+func (m *PeerMgr) newConn(pc *p2p.Conn, hello *peerMsg, outbound bool) *peerConn {
 	return &peerConn{
 		mgr:           m,
-		conn:          ws,
+		conn:          pc,
 		peerID:        hello.ID,
 		peerName:      hello.Name,
-		announce:      hello.Announce,
+		outbound:      outbound,
 		helloCursor:   hello.Cursor, // where *their* backfill to us starts
 		helloPosition: hello.Position,
 		helloChannels: hello.Channels,
+		helloAddrs:    hello.Addrs,
+		helloSeq:      hello.Seq,
 		send:          make(chan []byte, 64),
 		syncWake:      make(chan struct{}, 1),
 		done:          make(chan struct{}),
 	}
 }
 
-// register takes ownership of a freshly handshaked conn: replaces any older
-// conn for the same peer, persists identity/addr, flips presence, and starts
-// the pumps plus the backfill stream addressed to their cursor.
 // channelList is the hello payload's channel snapshot (errors -> empty).
 func channelList(db *store.DB, peerID string) []store.Channel {
 	chs, err := db.ListChannels()
@@ -313,16 +393,17 @@ func channelList(db *store.DB, peerID string) []store.Channel {
 	return visible
 }
 
-func (m *PeerMgr) register(c *peerConn, manual bool) bool {
+// register takes ownership of a freshly handshaked conn: replaces any older
+// conn for the same peer, records their addresses, flips presence, and starts
+// the pumps plus the backfill stream addressed to their cursor.
+func (m *PeerMgr) register(c *peerConn) bool {
 	n := m.node
 	peerID := c.peerID
 	m.mu.Lock()
 	if n.db.MetaGet("removed_peer:"+peerID) != "" {
-		if !manual || n.db.MetaSet("removed_peer:"+peerID, "") != nil {
-			m.mu.Unlock()
-			c.close()
-			return false
-		}
+		m.mu.Unlock()
+		c.close()
+		return false
 	}
 	select {
 	case <-m.stopped:
@@ -331,32 +412,28 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 		return false
 	default:
 	}
-	if m.conns[peerID] != nil {
-		m.mu.Unlock()
-		c.close()
-		return true
+	if old := m.conns[peerID]; old != nil {
+		// Two links to the same friend (both sides dialed at once). Both ends
+		// keep the one dialed by the lower user id, so they always agree.
+		lowerDials := n.identity().ID < peerID
+		if c.outbound == lowerDials && old.outbound != lowerDials {
+			delete(m.conns, peerID)
+			old.close()
+		} else {
+			m.mu.Unlock()
+			c.close()
+			return true
+		}
 	}
 	f, err := n.db.FriendByID(peerID)
-	if err != nil {
+	if err != nil || f == nil {
 		slog.Error("friend lookup failed", "component", "peer", "peer_id", peerID, "err", err)
 		m.mu.Unlock()
 		c.close()
 		return false
 	}
-	newFriend := f == nil
-	if f == nil {
-		f = &store.Friend{ID: peerID, Name: c.peerName, Addr: c.announce}
-	}
 	if c.peerName != "" {
 		f.Name = c.peerName
-	}
-	if f.Name == "" {
-		f.Name = "peer"
-	}
-	if c.addr != "" {
-		f.Addr = c.addr
-	} else if f.Addr == "" {
-		f.Addr = c.announce
 	}
 	if err = n.db.AddFriend(*f); err == nil {
 		err = n.db.SetFriendOnline(peerID, true)
@@ -367,18 +444,19 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 		c.close()
 		return false
 	}
+	n.db.SetFriendAddrs(peerID, n.sanitizeAddrs(c.helloAddrs), c.helloSeq)
+	if fresh, _ := n.db.FriendByID(peerID); fresh != nil {
+		f = fresh
+	}
 	m.conns[peerID] = c
+	if c.outbound {
+		// they accepted us (and pinned our key): the invite token has done its job
+		n.db.MetaSet("invite_for:"+peerID, "")
+	}
 	telemetry.PeersConnected.Set(float64(len(m.conns)))
-	telemetry.PeerHandshakes.WithLabelValues(map[bool]string{true: "out", false: "in"}[c.addr != ""], "ok").Inc()
-	slog.Info("peer connected", "component", "peer", "peer_id", peerID, "name", f.Name, "addr", f.Addr, "new_friend", newFriend)
-	if newFriend {
-		logging.Audit("friend.added", logging.OK, "target", peerID, "via", map[bool]string{true: "manual", false: "handshake"}[manual], "addr", f.Addr)
-	}
+	telemetry.PeerHandshakes.WithLabelValues(map[bool]string{true: "out", false: "in"}[c.outbound], "ok").Inc()
+	slog.Info("peer connected", "component", "peer", "peer_id", peerID, "name", f.Name, "remote", c.conn.RemoteAddr().String())
 	f.Online = true
-	f.Tailnet = tailscale.OnlineAddr(f.Addr, tailscale.OnlineHosts())
-	if newFriend {
-		n.hub.broadcastUI(map[string]any{"type": "friend.added", "friend": f})
-	}
 	n.hub.broadcastUI(map[string]any{"type": "peer.online", "friend": f})
 	m.mu.Unlock()
 
@@ -387,12 +465,11 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 		m.receiveChannel(ch, peerID)
 	}
 
-	if n.identity().ID < peerID {
-		m.spawnDialLoop(peerID)
-	}
+	m.spawnDialLoop(peerID)
 
 	go c.writePump()
 	go c.readPump()
+	go c.acceptStreams()
 	if c.helloPosition != nil {
 		go c.syncMessages(*c.helloPosition)
 	} else {
@@ -403,6 +480,7 @@ func (m *PeerMgr) register(c *peerConn, manual bool) bool {
 		c.sendJSON(peerMsg{Type: "call.event", ChannelID: chID, Action: "join"})
 	}
 	n.mu.Unlock()
+	m.introduce(peerID)
 	return true
 }
 
@@ -458,6 +536,14 @@ func (m *PeerMgr) handlePeerMsg(c *peerConn, msg *peerMsg) {
 			"type": "typing", "channel_id": msg.ChannelID,
 			"user_id": c.peerID, "user_name": c.peerName,
 		})
+	case "addrs":
+		m.peerAddrs(c, msg)
+	case "friend.addrs":
+		m.relayedAddrs(msg)
+	case "introduce":
+		if msg.Card != nil && n.autoIntroduce && msg.Card.ID != c.peerID {
+			n.addContact(*msg.Card, false)
+		}
 	default:
 		// unknown types are ignored — forward compatibility
 	}
@@ -470,3 +556,93 @@ func (m *PeerMgr) receiveChannel(ch store.Channel, from string) {
 }
 
 // ---- outbound gossip ----
+
+// ---- address gossip and introductions ----
+
+func (m *PeerMgr) sendTo(peerID string, msg peerMsg) {
+	m.mu.Lock()
+	c := m.conns[peerID]
+	m.mu.Unlock()
+	if c != nil {
+		c.sendJSON(msg)
+	}
+}
+
+// introduce is what makes one link enough: the newly connected friend is
+// sent cards for every friend we have (online or not), and every connected
+// friend is sent a card for the newcomer. Friends who are offline learn about
+// the newcomer the next time they connect to us (they receive all cards then).
+func (m *PeerMgr) introduce(newPeer string) {
+	n := m.node
+	if !n.autoIntroduce {
+		return
+	}
+	friends, err := n.db.ListFriends()
+	if err != nil {
+		return
+	}
+	var np *Card
+	var others []Card
+	for _, f := range friends {
+		if f.Pubkey == "" {
+			continue
+		}
+		if f.ID == newPeer {
+			c := cardOf(f)
+			np = &c
+		} else {
+			others = append(others, cardOf(f))
+		}
+	}
+	if np == nil {
+		return
+	}
+	for i := range others {
+		oc := others[i]
+		m.sendTo(newPeer, peerMsg{Type: "introduce", Card: &oc})
+		m.sendTo(oc.ID, peerMsg{Type: "introduce", Card: np})
+	}
+}
+
+// peerAddrs handles a friend announcing its own new address set and relays
+// it so mutual friends can still find it after a prefix change.
+func (m *PeerMgr) peerAddrs(c *peerConn, msg *peerMsg) {
+	n := m.node
+	addrs := n.sanitizeAddrs(msg.Addrs)
+	changed, err := n.db.SetFriendAddrs(c.peerID, addrs, msg.Seq)
+	if err != nil || !changed || !n.autoIntroduce {
+		return
+	}
+	f, _ := n.db.FriendByID(c.peerID)
+	if f == nil || f.Pubkey == "" {
+		return
+	}
+	relay := peerMsg{Type: "friend.addrs", ID: f.ID, Pubkey: f.Pubkey, Addrs: addrs, Seq: msg.Seq}
+	m.forEachConn(func(o *peerConn) {
+		if o.peerID != c.peerID {
+			o.sendJSON(relay)
+		}
+	})
+}
+
+// relayedAddrs applies a mutual friend's report of someone else's addresses.
+// Addresses carry no trust (the pinned key does), but must match the key we
+// have on file for that friend.
+func (m *PeerMgr) relayedAddrs(msg *peerMsg) {
+	n := m.node
+	if msg.ID == "" || msg.ID == n.identity().ID {
+		return
+	}
+	f, err := n.db.FriendByID(msg.ID)
+	if err != nil || f == nil || f.Pubkey == "" || f.Pubkey != msg.Pubkey {
+		return
+	}
+	n.db.SetFriendAddrs(msg.ID, n.sanitizeAddrs(msg.Addrs), msg.Seq)
+}
+
+// announceAddrs tells every connected friend our (changed) address set.
+func (m *PeerMgr) announceAddrs() {
+	n := m.node
+	msg := peerMsg{Type: "addrs", Addrs: n.selfAddrs(), Seq: n.selfSeq.Load()}
+	m.forEachConn(func(c *peerConn) { c.sendJSON(msg) })
+}

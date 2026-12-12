@@ -171,13 +171,13 @@ func TestCursorsAndFriends(t *testing.T) {
 		t.Fatalf("cursor: %s", db.GetCursor("p1"))
 	}
 
-	db.AddFriend(Friend{ID: "f1", Name: "alice", Addr: "10.0.0.1:8080"})
-	db.AddFriend(Friend{ID: "f1", Name: "alice2", Addr: "10.0.0.2:8080"}) // upsert
+	db.AddFriend(Friend{ID: "f1", Name: "alice", Addrs: []string{"[::1]:8080"}})
+	db.AddFriend(Friend{ID: "f1", Name: "alice2", Addrs: []string{"[::2]:8080"}}) // upsert
 	f, err := db.FriendByID("f1")
 	if err != nil || f == nil {
 		t.Fatalf("FriendByID: %v %v", f, err)
 	}
-	if f.Name != "alice2" || f.Addr != "10.0.0.2:8080" || f.Online {
+	if f.Name != "alice2" || len(f.Addrs) != 1 || f.Addrs[0] != "[::2]:8080" || f.Online {
 		t.Fatalf("friend: %+v", f)
 	}
 	db.SetFriendOnline("f1", true)

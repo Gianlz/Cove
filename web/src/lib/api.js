@@ -68,4 +68,10 @@ function uploadForm(form, onProgress) {
   });
 }
 
-export { api, uploadForm, getKey, saveKey, clearKey };
+// This node's shareable contact code ({code, fingerprint, addrs}).
+const getContact = () => api("/api/contact");
+
+// Issues a new contact code and revokes the old ones (same shape as getContact).
+const rotateContact = () => api("/api/contact/rotate", { method: "POST" });
+
+export { api, uploadForm, getContact, rotateContact, getKey, saveKey, clearKey };
