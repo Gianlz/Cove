@@ -57,6 +57,28 @@ loopback only (`COVE_ADDR`), which also gives you microphone and camera access.
   `COVE_UI_TLS=0` (plain http UI instead of HTTPS), `COVE_AUTO_INTRODUCE=0` (don't
   introduce your friends to each other).
 
+## Updates
+
+The binary keeps itself current. On start it checks the latest GitHub release;
+if it is newer, Cove downloads it, verifies its SHA-256 against the release's
+`SHA256SUMS`, replaces the old file and starts the new version (a couple of
+seconds, once per release). There is nothing to configure. If you are offline,
+GitHub is unreachable, or the install folder is not writable, Cove just starts
+the version you have. Builds that are not an exact release tag (`./build.sh` on
+an untagged or modified tree) never update themselves. `cove --version` prints
+the version.
+
+To publish a release (tag first, so the build knows its version):
+
+```sh
+git tag -a vX.Y.Z -m "Cove vX.Y.Z" && git push origin main vX.Y.Z
+./build.sh all      # embeds the tag, writes release/SHA256SUMS
+gh release create vX.Y.Z release/cove-* release/cove.exe release/SHA256SUMS --title "Cove vX.Y.Z" --notes "..."
+```
+
+Updates trust HTTPS to github.com and the checksum file, so keep 2FA on the
+GitHub account that owns the repository.
+
 ## Logs, metrics and audit
 
 Every request, peer event and security-relevant action is logged as structured

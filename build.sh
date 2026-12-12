@@ -30,14 +30,23 @@ esac
 ( cd web && npm install && npm run build )
 mkdir -p release
 
+# The binary updates itself to newer GitHub releases, but only if it knows its
+# own version: an exact tag like v0.2.1 (tag first, then build). Anything else
+# (untagged, dirty) is a dev build that never self-updates.
+VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+LDFLAGS="-X cove/internal/update.Version=$VERSION"
+echo "version: $VERSION"
+
+BUILT=""
 # build <goos> <goarch> <output>; CGO is off so cross-compiles need no C toolchain
 build() {
-  CGO_ENABLED=0 GOOS="$1" GOARCH="$2" go build -o "release/$3" .
+  CGO_ENABLED=0 GOOS="$1" GOARCH="$2" go build -ldflags "$LDFLAGS" -o "release/$3" .
+  BUILT="$BUILT $3"
   echo "built ./release/$3"
 }
 
 if [ "$target" = host ]; then
-  go build -o release/cove .
+  go build -ldflags "$LDFLAGS" -o release/cove .
   echo "built ./release/cove — run it, then open the URL it prints (includes your UI key)"
 fi
 if [ "$target" = linux ] || [ "$target" = all ]; then
@@ -50,4 +59,14 @@ fi
 if [ "$target" = macos ] || [ "$target" = all ]; then
   build darwin arm64 cove-darwin-arm64
   build darwin amd64 cove-darwin-amd64
+fi
+
+# SHA256SUMS for exactly the binaries built in this run: the updater verifies
+# downloads against it, so it must be uploaded with the release.
+if [ -n "$BUILT" ]; then
+  (
+    cd release
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum $BUILT; else shasum -a 256 $BUILT; fi > SHA256SUMS
+  )
+  echo "wrote ./release/SHA256SUMS"
 fi
