@@ -296,9 +296,12 @@ export default function App() {
   );
 
   const addFriend = useCallback(
-    async (addr) => {
-      const f = await api("/api/friends", { method: "POST", body: { addr } });
+    async (code) => {
+      const f = await api("/api/friends", { method: "POST", body: { code } });
       upsertFriend(f);
+      // a freshly linked friend may carry channels back to us
+      const chs = await api("/api/channels");
+      setChannels((prev) => chs.reduce(upsert, prev));
     },
     [upsertFriend],
   );
@@ -307,14 +310,6 @@ export default function App() {
     await api(`/api/friends/${id}`, { method: "DELETE" });
     setFriends((prev) => prev.filter((f) => f.id !== id));
   }, []);
-
-  const scanTailnet = useCallback(async () => {
-    const { added } = await api("/api/discover", { method: "POST" });
-    for (const f of added || []) upsertFriend(f);
-    // a freshly linked friend may carry channels back to us
-    const chs = await api("/api/channels");
-    setChannels((prev) => chs.reduce(upsert, prev));
-  }, [upsertFriend]);
 
   const joinCall = useCallback(() => {
     if (!active || callChannel) return;
@@ -407,7 +402,6 @@ export default function App() {
           settings={settings}
           onChange={updateSettings}
           friends={friends}
-          onScan={scanTailnet}
           onAddFriend={addFriend}
           onRemoveFriend={removeFriend}
           onClose={() => setSettingsOpen(false)}

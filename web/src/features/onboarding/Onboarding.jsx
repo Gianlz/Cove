@@ -1,15 +1,17 @@
 import { useState } from "react";
-import { api } from "../../lib/api";
-import { IconPlus, IconRadar, IconX } from "../../components/icons";
+import { api, getContact } from "../../lib/api";
+import { IconPlus, IconX } from "../../components/icons";
 
 // First-run flow, two steps: pick a username (stored locally on this node),
-// then link friends — auto-discovered over the tailnet, or added by address
-// as a fallback. No accounts, no invites: the tailnet is the trust boundary.
+// then link friends by exchanging contact codes. No accounts, no invites:
+// each side adds the other's code.
 export default function Onboarding({ onDone }) {
   const [step, setStep] = useState("name"); // name | friends
   const [name, setName] = useState("");
   const [friends, setFriends] = useState([]);
-  const [addr, setAddr] = useState("");
+  const [contact, setContact] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -23,6 +25,7 @@ export default function Onboarding({ onDone }) {
     try {
       await api("/api/identity", { method: "POST", body: { name: name.trim() } });
       setFriends(await api("/api/friends"));
+      setContact((await getContact()).code);
       setStep("friends");
     } catch (err) {
       setError(err.message);
@@ -31,36 +34,25 @@ export default function Onboarding({ onDone }) {
     }
   }
 
-  async function scan() {
-    setBusy(true);
-    setError("");
+  async function copyContact() {
     try {
-      const { added } = await api("/api/discover", { method: "POST" });
-      setFriends((prev) => {
-        const next = [...prev];
-        for (const f of added || []) {
-          const i = next.findIndex((x) => x.id === f.id);
-          if (i >= 0) next[i] = f;
-          else next.push(f);
-        }
-        return next;
-      });
+      await navigator.clipboard.writeText(contact);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     } catch (err) {
       setError(err.message);
-    } finally {
-      setBusy(false);
     }
   }
 
-  async function addManual(e) {
+  async function addFriend(e) {
     e.preventDefault();
-    if (!addr.trim()) return;
+    if (!code.trim()) return;
     setBusy(true);
     setError("");
     try {
-      const f = await api("/api/friends", { method: "POST", body: { addr: addr.trim() } });
+      const f = await api("/api/friends", { method: "POST", body: { code: code.trim() } });
       setFriends((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
-      setAddr("");
+      setCode("");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -122,8 +114,27 @@ export default function Onboarding({ onDone }) {
         ) : (
           <div>
             <p className="mb-4 mt-2 text-center text-sm text-mute">
-              Link friends on your tailnet. Cove nodes online in the tailnet show up automatically.
+              Send your code to a friend: when they paste it they join you and get all your friends, nothing to add on
+              your side. To join someone, paste their code here. (IPv6 required.)
             </p>
+
+            <label className="mb-1 block font-ui text-xs text-faint">Your invite code</label>
+            <div className="mb-4 flex items-center gap-2">
+              <input
+                className={input + " min-w-0 flex-1 font-ui text-xs"}
+                value={contact}
+                readOnly
+                aria-label="Your invite code"
+                onFocus={(e) => e.target.select()}
+              />
+              <button
+                onClick={copyContact}
+                disabled={!contact}
+                className="h-10 shrink-0 rounded-lg border border-line px-3 font-ui text-xs text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
 
             <div className="mb-4 flex max-h-48 flex-col gap-1 overflow-y-auto">
               {friends.length === 0 && <p className="py-2 text-center text-sm text-faint">No friends yet.</p>}
@@ -131,7 +142,6 @@ export default function Onboarding({ onDone }) {
                 <div key={f.id} className="flex items-center gap-2 rounded-lg px-2 py-1">
                   <span className={"h-2 w-2 shrink-0 rounded-full " + (f.online ? "bg-ok" : "bg-line")} />
                   <span className="truncate text-sm text-txt">{f.name}</span>
-                  <span className="truncate font-ui text-xs text-faint">{f.addr}</span>
                   <div className="flex-1" />
                   <button
                     onClick={() => remove(f.id)}
@@ -145,33 +155,24 @@ export default function Onboarding({ onDone }) {
               ))}
             </div>
 
-            <div className="mb-4 flex items-center gap-2">
+            <form onSubmit={addFriend} className="mb-4 flex items-center gap-2">
               <input
                 className={input + " min-w-0 flex-1"}
-                value={addr}
-                onChange={(e) => setAddr(e.target.value)}
-                placeholder="friend's tailnet hostname"
-                aria-label="Friend address"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="Paste a friend's invite code to join"
+                aria-label="Friend's contact code"
               />
               <button
-                onClick={addManual}
-                disabled={busy || !addr.trim()}
-                title="Add friend by address"
-                aria-label="Add friend by address"
+                type="submit"
+                disabled={busy || !code.trim()}
+                title="Add friend"
+                aria-label="Add friend"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <IconPlus className="h-4 w-4" />
               </button>
-              <button
-                onClick={scan}
-                disabled={busy}
-                title="Scan the tailnet for cove nodes"
-                aria-label="Scan the tailnet for cove nodes"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <IconRadar className="h-4 w-4" />
-              </button>
-            </div>
+            </form>
 
             {error && (
               <div className="mb-4 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-sm text-bad" role="alert">

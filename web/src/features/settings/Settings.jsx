@@ -12,7 +12,7 @@ import useAudioTest from "./useAudioTest";
 
 const METER_MAX = 0.2; // RMS span of the meter bar; the threshold marker sits inside it
 
-export default function Settings({ settings, onChange, friends, onScan, onAddFriend, onRemoveFriend, onClose }) {
+export default function Settings({ settings, onChange, friends, onAddFriend, onRemoveFriend, onClose }) {
   const { mics, cams, spks, monitor, setMonitor, meterLevel, err } = useAudioTest(settings);
 
   useEffect(() => {
@@ -143,7 +143,7 @@ export default function Settings({ settings, onChange, friends, onScan, onAddFri
             <p className="mt-1 text-xs text-faint">Lower values trip the green talking ring more easily.</p>
           </section>
 
-          <PeersSection friends={friends} onScan={onScan} onAddFriend={onAddFriend} onRemoveFriend={onRemoveFriend} />
+          <PeersSection friends={friends} onAddFriend={onAddFriend} onRemoveFriend={onRemoveFriend} />
         </div>
 
         <div className="border-t border-white/[0.08] px-4 py-2 text-xs text-faint">Esc or click outside to close.</div>

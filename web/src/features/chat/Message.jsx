@@ -12,19 +12,14 @@ export function fmtSize(bytes) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox }) {
+export default function Message({ msg, isOwn, grouped, onOpenLightbox }) {
   const [failedURL, setFailedURL] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const blob = msg.blob;
-  const origin = isOwn ? "" : peerAddr || blob?.origin;
-  const localBlob = `/blobs/${blob?.id}`;
-  let url = localBlob;
-  if (!isOwn && blob) {
-    url =
-      !peerAddr && origin && location.protocol === "http:"
-        ? `http://${origin}${localBlob}`
-        : `/attachments/${msg.id}/${blob.id}`;
-  }
+  // own files come from this node; friends' files are fetched by this node
+  // from the sender over the encrypted peer link
+  const remote = !isOwn && !!blob;
+  const url = remote ? `/attachments/${msg.id}/${blob.id}` : `/blobs/${blob?.id}`;
   const image =
     msg.kind === "image" &&
     ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon"].includes(blob?.mime);
@@ -111,16 +106,15 @@ export default function Message({ msg, isOwn, peerAddr, grouped, onOpenLightbox 
                 <a
                   href={`${url}?name=${encodeURIComponent(blob.name)}`}
                   download={blob.name}
-                  title={origin ? `Served by ${origin}` : undefined}
                   className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-txt px-3 font-ui text-xs font-semibold text-deep transition hover:bg-bright"
                 >
                   <IconDownload className="h-4 w-4" />
                   Download
                 </a>
               </div>
-              {origin && (
+              {remote && (
                 <div className="mt-2 border-t border-white/[0.06] pt-2 text-xs text-mute">
-                  Served by {origin} — available while their node is online.
+                  Available while {msg.sender_name}'s node is online.
                 </div>
               )}
             </div>

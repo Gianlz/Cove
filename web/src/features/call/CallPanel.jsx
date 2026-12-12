@@ -9,7 +9,8 @@ import VolumePopover from "./VolumePopover";
 // Mesh WebRTC call: one RTCPeerConnection per peer, signaling over the
 // app's WebSocket with the perfect-negotiation pattern (the user with the
 // lower id is the "polite" peer and yields on offer collisions). No STUN:
-// every peer is on the tailnet, so host candidates are enough.
+// peers are reachable on global IPv6, so host candidates (plus simultaneous
+// connectivity checks) are enough; no STUN/TURN needed.
 //
 // The call UI is a tiny window manager, Hyprland-style: every participant
 // (and the control dock) is a floating window — drag it by the header,
