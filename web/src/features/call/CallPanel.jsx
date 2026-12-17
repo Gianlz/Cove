@@ -26,6 +26,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   const screenStream = useRef(null);
   const captureBusy = useRef(false);
   const [ready, setReady] = useState(false);
+  const [micSettled, setMicSettled] = useState(false); // mic request finished (granted or not)
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -130,8 +131,11 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     queuedSignals.current.delete(p.id);
   }
 
-  // keep one PC per current peer, drop the rest
+  // keep one PC per current peer, drop the rest. Peers are only created once
+  // the mic request has settled: a PC created before the permission is granted
+  // gathers only mDNS ".local" host candidates, which remote peers cannot resolve.
   useEffect(() => {
+    if (!micSettled) return;
     for (const [id, entry] of pcs.current) {
       if (!peers.some((p) => p.id === id)) {
         entry.pc.close();
@@ -148,7 +152,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       if (!pcs.current.has(p.id)) createPeer(p);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peers]);
+  }, [peers, micSettled]);
 
   // acquire the mic on mount; release everything on unmount
   useEffect(() => {
@@ -156,6 +160,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     const devices = navigator.mediaDevices;
     if (!devices?.getUserMedia) {
       setErr("Microphone access requires localhost or HTTPS");
+      setMicSettled(true);
     } else {
       devices
         .getUserMedia({ audio: micConstraints(settings) })
@@ -169,18 +174,12 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
           track.enabled = micEnabled.current;
           localAnalyser.current = makeAnalyser(stream);
           setReady(true);
-          for (const { pc } of pcs.current.values()) {
-            const audio = pc.getTransceivers().find((t) => t.receiver.track.kind === "audio");
-            if (audio) {
-              audio.direction = "sendrecv";
-              audio.sender.replaceTrack(track).catch(console.error);
-            } else {
-              pc.addTrack(track, stream);
-            }
-          }
+          setMicSettled(true);
         })
         .catch((e) => {
-          if (mounted.current) setErr("Microphone unavailable: " + e.message);
+          if (!mounted.current) return;
+          setErr("Microphone unavailable: " + e.message);
+          setMicSettled(true);
         });
     }
     return () => {
