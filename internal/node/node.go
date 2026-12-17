@@ -77,6 +77,11 @@ func (n *Node) StartP2P(bind string) error {
 	return nil
 }
 
+// Shutdown says goodbye to every connected friend and stops the peer manager,
+// so they see this node go offline at once instead of after the QUIC idle
+// timeout. Safe to call more than once.
+func (n *Node) Shutdown() { n.peers.close() }
+
 // P2PPort is the bound UDP port (0 before StartP2P).
 func (n *Node) P2PPort() int {
 	if n.peers.tr == nil {

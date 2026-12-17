@@ -62,6 +62,8 @@ func TestCallSignalsFlowAfterLinkBlip(t *testing.T) {
 	waitConnected(t, a, b)
 	waitConnected(t, b, a)
 
+	// the UI only signals peers in its roster, so wait for bob to reappear
+	uiWait(t, aUI, "call.peer-joined")
 	aUI.WriteJSON(map[string]any{"type": "call.signal", "to": b.userID, "data": map[string]string{"sdp": "offer-after-blip"}})
 	evt := uiWait(t, bUI, "call.signal")
 	if evt["from"] != a.userID {

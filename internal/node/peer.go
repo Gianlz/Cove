@@ -42,14 +42,15 @@ type peerMsg struct {
 }
 
 type PeerMgr struct {
-	node    *Node
-	tr      *p2p.Transport // nil until Node.StartP2P
-	mu      sync.Mutex
-	conns   map[string]*peerConn     // peer user id -> live connection
-	loops   map[string]chan struct{} // peer user id -> dial-loop stop chan
-	stopped chan struct{}            // whole-manager stop (tests/shutdown)
-	ctx     context.Context
-	cancel  context.CancelFunc
+	node      *Node
+	tr        *p2p.Transport // nil until Node.StartP2P
+	mu        sync.Mutex
+	conns     map[string]*peerConn     // peer user id -> live connection
+	loops     map[string]chan struct{} // peer user id -> dial-loop stop chan
+	stopped   chan struct{}            // whole-manager stop (tests/shutdown)
+	closeOnce sync.Once
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	// dialBase is the initial reconnect backoff; tests shrink it.
 	dialBase time.Duration
@@ -413,13 +414,22 @@ func (m *PeerMgr) register(c *peerConn) bool {
 	default:
 	}
 	if old := m.conns[peerID]; old != nil {
-		// Two links to the same friend (both sides dialed at once). Both ends
-		// keep the one dialed by the lower user id, so they always agree.
+		// A second link in the same direction means the friend dialed again
+		// (or we did), so the old one is stale, e.g. their process was killed
+		// and we have not hit the idle timeout yet: the new link wins, and
+		// their call state is dropped (they re-announce it right after).
+		// Opposite directions mean both sides dialed at once: both ends keep
+		// the one dialed by the lower user id, so they always agree.
 		lowerDials := n.identity().ID < peerID
-		if c.outbound == lowerDials && old.outbound != lowerDials {
+		switch {
+		case c.outbound == old.outbound:
 			delete(m.conns, peerID)
 			old.close()
-		} else {
+			n.dropPeerCalls(peerID)
+		case c.outbound == lowerDials:
+			delete(m.conns, peerID)
+			old.close()
+		default:
 			m.mu.Unlock()
 			c.close()
 			return true

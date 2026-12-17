@@ -123,6 +123,7 @@ func main() {
 	go func() {
 		s := <-sig
 		slog.Info("shutting down", "signal", s.String())
+		n.Shutdown()
 		closeLog()
 		os.Exit(0)
 	}()

@@ -76,8 +76,10 @@ func (m *PeerMgr) sendSignal(toPeerID, from, chID string, data json.RawMessage) 
 	c.sendJSON(peerMsg{Type: "call.signal", ChannelID: chID, From: from, Data: data})
 }
 
-// close shuts down every connection and dial loop. Call once (tests).
-func (m *PeerMgr) close() {
+// close shuts down every connection and dial loop. Safe to call twice.
+func (m *PeerMgr) close() { m.closeOnce.Do(m.doClose) }
+
+func (m *PeerMgr) doClose() {
 	close(m.stopped)
 	m.mu.Lock()
 	loops := m.loops
