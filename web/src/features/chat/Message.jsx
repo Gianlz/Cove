@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { IconDownload, IconFileText } from "../../components/icons";
+import LinkedText from "./LinkedText";
 
 function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -47,13 +48,17 @@ export default function Message({ msg, isOwn, grouped, onOpenLightbox }) {
         )}
 
         {msg.kind === "text" && (
-          <div className="whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
+          <div className="whitespace-pre-wrap break-words leading-relaxed text-txt">
+            <LinkedText text={msg.body} />
+          </div>
         )}
 
         {image && (
           <div>
             {msg.body && (
-              <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
+              <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">
+                <LinkedText text={msg.body} />
+              </div>
             )}
             {failedURL === url ? (
               <div className="max-w-md rounded-xl border border-line bg-card px-3 py-2 text-xs text-mute">
@@ -91,7 +96,9 @@ export default function Message({ msg, isOwn, grouped, onOpenLightbox }) {
         {!image && blob && (
           <>
             {msg.body && (
-              <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">{msg.body}</div>
+              <div className="mb-2 whitespace-pre-wrap break-words leading-relaxed text-txt">
+                <LinkedText text={msg.body} />
+              </div>
             )}
             <div className="max-w-md rounded-xl border border-line bg-card p-3">
               <div className="flex items-center gap-2">
