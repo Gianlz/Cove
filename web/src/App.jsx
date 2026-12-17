@@ -9,6 +9,7 @@ import Lightbox from "./features/chat/Lightbox";
 import Settings from "./features/settings/Settings";
 import useMessages from "./state/useMessages";
 import useTyping from "./state/useTyping";
+import useMessageNotifications from "./state/useMessageNotifications";
 import { mergeMessages, upsert } from "./lib/collections";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { IconMessageSquare } from "./components/icons";
@@ -53,6 +54,13 @@ export default function App() {
   const pendingSignals = useRef([]);
   const active = channels.find((ch) => ch.id === activeID) || null;
   const callPeers = rosters[callChannel] || EMPTY_LIST;
+  const notifyMessage = useMessageNotifications({
+    user,
+    activeID,
+    channels,
+    friends,
+    onOpen: (id) => openChannel({ id }),
+  });
 
   const sendEvent = useCallback((evt) => {
     const ws = wsRef.current;
@@ -115,6 +123,7 @@ export default function App() {
       switch (evt.type) {
         case "message": {
           const msg = evt.message;
+          notifyMessage(msg);
           setMessages((prev) => {
             if (!openTabs.current.has(msg.channel_id)) return prev;
             return { ...prev, [msg.channel_id]: mergeMessages(prev[msg.channel_id] || [], [msg]) };

@@ -1,7 +1,8 @@
-// Per-user audio/video and sound preferences, persisted in localStorage.
+// Per-user audio/video, sound and notification preferences, persisted in localStorage.
 const KEY = "cove.settings.v1";
 
 export const DEFAULTS = {
+  notifications: false, // browser notifications for new messages
   micId: "", // "" = system default
   camId: "",
   speakerId: "", // "" = system default output

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { IconMic, IconMicOff } from "../../components/icons";
+import NotificationsSection from "./NotificationsSection";
 import PeersSection from "./PeersSection";
 import { SECTION } from "./styles";
 import Toggle from "./Toggle";
@@ -58,6 +59,8 @@ export default function Settings({ settings, onChange, friends, onAddFriend, onR
         </div>
 
         <div className="flex flex-col gap-4 p-4">
+          <NotificationsSection enabled={settings.notifications} onChange={(v) => onChange({ notifications: v })} />
+
           <section>
             <div className={SECTION}>Devices</div>
             <div className="flex flex-col gap-2">
