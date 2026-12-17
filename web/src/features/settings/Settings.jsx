@@ -143,6 +143,16 @@ export default function Settings({ settings, onChange, friends, onAddFriend, onR
             <p className="mt-1 text-xs text-faint">Lower values trip the green talking ring more easily.</p>
           </section>
 
+          <section>
+            <div className={SECTION}>Sounds</div>
+            <Toggle
+              on={settings.welcomeSound}
+              label="Play welcome sound when the page loads"
+              onClick={() => onChange({ welcomeSound: !settings.welcomeSound })}
+            />
+            <p className="mt-1 text-xs text-faint">Takes effect the next time the page loads.</p>
+          </section>
+
           <PeersSection friends={friends} onAddFriend={onAddFriend} onRemoveFriend={onRemoveFriend} />
         </div>
 

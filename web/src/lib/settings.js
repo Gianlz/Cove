@@ -1,4 +1,4 @@
-// Per-user audio/video preferences, persisted in localStorage.
+// Per-user audio/video and sound preferences, persisted in localStorage.
 const KEY = "cove.settings.v1";
 
 export const DEFAULTS = {
@@ -9,6 +9,7 @@ export const DEFAULTS = {
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: false,
+  welcomeSound: true, // play bear.mp3 each time the page loads
 };
 
 export function loadSettings() {
