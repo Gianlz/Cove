@@ -151,6 +151,11 @@ export default function Settings({ settings, onChange, friends, onAddFriend, onR
               onClick={() => onChange({ welcomeSound: !settings.welcomeSound })}
             />
             <p className="mt-1 text-xs text-faint">Takes effect the next time the page loads.</p>
+            <Toggle
+              on={settings.callSounds}
+              label="Play sounds when people join or leave your call"
+              onClick={() => onChange({ callSounds: !settings.callSounds })}
+            />
           </section>
 
           <PeersSection friends={friends} onAddFriend={onAddFriend} onRemoveFriend={onRemoveFriend} />

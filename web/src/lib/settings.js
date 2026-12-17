@@ -10,6 +10,7 @@ export const DEFAULTS = {
   echoCancellation: true,
   autoGainControl: false,
   welcomeSound: true, // play bear.mp3 each time the page loads
+  callSounds: true, // chime when you or someone else joins or leaves your call
 };
 
 export function loadSettings() {
