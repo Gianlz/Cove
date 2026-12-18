@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -109,7 +110,8 @@ func main() {
 		log.Printf("  WARNING: no global IPv6 address found — friends cannot reach you (IPv6 is required)")
 	}
 	log.Printf("  UI key:   %s", uiKey)
-	log.Printf("  open:     %s/?key=%s", uiBaseURL(listener.Addr().(*net.TCPAddr), useTLS), uiKey)
+	uiURL := uiBaseURL(listener.Addr().(*net.TCPAddr), useTLS) + "/?key=" + uiKey
+	log.Printf("  open:     %s", uiURL)
 	slog.Info("node started", "addr", addr, "peer_addr", peerAddr, "data_dir", dataDir, "log_level", logCfg.Level.String(),
 		"log_file", logCfg.File, "metrics_addr", os.Getenv("COVE_METRICS_ADDR"))
 	dist, err := fs.Sub(distFS, "web/dist")
@@ -136,6 +138,13 @@ func main() {
 		}
 		served = tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 		log.Printf("  UI is HTTPS with a self-signed certificate: accept the browser warning once per device")
+	}
+	// the listener already accepts connections; the browser's first request
+	// waits in the backlog until http.Serve below picks it up
+	if shouldOpenBrowser(runtime.GOOS, os.Getenv) {
+		if err := openBrowser(runtime.GOOS, uiURL); err != nil {
+			log.Printf("  could not open your browser (%v): open the URL above yourself", err)
+		}
 	}
 	if err := http.Serve(served, n.Mux(dist)); err != nil {
 		logging.Fatal("http server stopped", err)

@@ -7,7 +7,7 @@
 #   ./launch.sh --no-obs     only build and run Cove (no Grafana stack)
 #   ./launch.sh stop         stop the observability stack
 #
-# Extra env (COVE_UI_TLS (0 = plain http), COVE_ADDR, COVE_DATA, COVE_PEER_ADDR, COVE_LOG_LEVEL, ...) is passed to Cove.
+# Extra env (COVE_UI_TLS (0 = plain http), COVE_OPEN_BROWSER (0 = don't open the browser), COVE_ADDR, COVE_DATA, COVE_PEER_ADDR, COVE_LOG_LEVEL, ...) is passed to Cove.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
@@ -54,18 +54,6 @@ if [ "$obs" = 1 ]; then
 fi
 
 echo "==> starting cove (logs: $LOG_DIR/cove.log, metrics: $METRICS)"
-# Cove's banner carries the UI key in the "open:" URL. Open that exact URL in
-# the browser (so a stale/rejected key in the tab gets replaced) while still
-# showing the banner here.
-open_url() {
-  local line
-  while IFS= read -r line; do
-    printf '%s\n' "$line" >&2
-    case "$line" in
-      *"  open:"*)
-        url="${line##*open: }"; url="${url##* }"
-        if command -v xdg-open >/dev/null 2>&1; then (xdg-open "$url" >/dev/null 2>&1 &); fi ;;
-    esac
-  done
-}
-COVE_LOG_FILE="$LOG_DIR/cove.log" COVE_METRICS_ADDR="$METRICS" ./release/cove 2> >(open_url)
+# Cove opens its own UI in the default browser on start (COVE_OPEN_BROWSER=0
+# turns that off), so the banner just goes straight to the terminal.
+COVE_LOG_FILE="$LOG_DIR/cove.log" COVE_METRICS_ADDR="$METRICS" ./release/cove

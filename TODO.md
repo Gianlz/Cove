@@ -46,7 +46,7 @@
     
 - Futuro repatriamento dos dados centralizados para servidor próprio ou Supabase.
 
-- Abrir o navegador padrão do usuário com o link assim que o programa executar, ao invés de ter que copiar e colar o link no navegador.
+- Abrir o navegador padrão do usuário com o link assim que o programa executar, ao invés de ter que copiar e colar o link no navegador. [feito]
     
 
 ### Futuras ideias
