@@ -44,7 +44,9 @@ your friends' machines.
    ./cove-linux-amd64
    ```
 
-3. Open the URL it prints (it contains your **UI key**):
+3. Cove opens the UI in your default browser. If it can't (no desktop session,
+   or `COVE_OPEN_BROWSER=0`), open the URL it prints yourself (it contains your
+   **UI key**):
 
    ```
    cove node: UI on 127.0.0.1:8080, peers on udp [::]:8080 (data: ~/.config/cove)
@@ -97,6 +99,7 @@ you want them:
 | `COVE_DATA` | per-user folder | where your data lives (see below) |
 | `COVE_UI_TLS` | on | `0` serves the UI over plain http instead of HTTPS |
 | `COVE_AUTO_INTRODUCE` | on | `0` stops introducing your friends to each other |
+| `COVE_OPEN_BROWSER` | on | `0` stops Cove from opening the UI in your browser on start (it is also skipped on Linux without a desktop session) |
 
 **Your data** (identity, UI key, friends, messages, files) lives in
 `~/.config/cove` on Linux, `~/Library/Application Support/cove` on macOS and
