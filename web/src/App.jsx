@@ -54,7 +54,7 @@ export default function App() {
   const pendingSignals = useRef([]);
   const active = channels.find((ch) => ch.id === activeID) || null;
   const callPeers = rosters[callChannel] || EMPTY_LIST;
-  const notifyMessage = useMessageNotifications({
+  const { notifyMessage, unread } = useMessageNotifications({
     user,
     activeID,
     channels,
@@ -349,6 +349,7 @@ export default function App() {
         friends={friends}
         active={active}
         connected={connected}
+        unread={unread}
         onSelect={openChannel}
         onCreateChannel={createChannel}
         onOpenDM={openDM}

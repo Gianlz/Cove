@@ -23,6 +23,7 @@ export default function Sidebar({
   friends,
   active,
   connected,
+  unread = {},
   onSelect,
   onCreateChannel,
   onOpenDM,
@@ -36,6 +37,7 @@ export default function Sidebar({
   const row = (ch) => {
     const friend = ch.kind === "dm" ? friends.find((f) => f.id === ch.peer?.id) : null;
     const name = ch.kind === "dm" ? friend?.name || ch.peer?.name || ch.name || "dm" : ch.name;
+    const count = unread[ch.id] || 0;
     return (
       <button
         key={ch.id}
@@ -45,7 +47,7 @@ export default function Sidebar({
           "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors duration-150 " +
           (active?.id === ch.id
             ? "bg-[rgba(232,232,230,0.12)] text-bright"
-            : "text-mute hover:bg-white/[0.06] hover:text-dim")
+            : (count ? "font-semibold text-bright" : "text-mute") + " hover:bg-white/[0.06] hover:text-dim")
         }
       >
         {ch.kind === "dm" ? (
@@ -57,6 +59,12 @@ export default function Sidebar({
           <IconHash className="h-4 w-4 shrink-0 text-faint" />
         )}
         <span className="truncate">{name}</span>
+        {count > 0 && (
+          <span className="ml-auto shrink-0 rounded-full bg-bad px-1.5 font-ui text-[11px] font-bold leading-5 text-deep">
+            <span aria-hidden="true">+{count}</span>
+            <span className="sr-only">{count} unread</span>
+          </span>
+        )}
       </button>
     );
   };

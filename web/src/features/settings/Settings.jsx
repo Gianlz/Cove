@@ -59,7 +59,12 @@ export default function Settings({ settings, onChange, friends, onAddFriend, onR
         </div>
 
         <div className="flex flex-col gap-4 p-4">
-          <NotificationsSection enabled={settings.notifications} onChange={(v) => onChange({ notifications: v })} />
+          <NotificationsSection
+            enabled={settings.notifications}
+            onChange={(v) => onChange({ notifications: v })}
+            sound={settings.messageSound}
+            onSoundChange={(v) => onChange({ messageSound: v })}
+          />
 
           <section>
             <div className={SECTION}>Devices</div>

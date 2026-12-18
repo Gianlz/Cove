@@ -11,7 +11,7 @@ const HINTS = {
   granted: "Shown while a Cove tab is open, except for the chat you're looking at.",
 };
 
-export default function NotificationsSection({ enabled, onChange }) {
+export default function NotificationsSection({ enabled, onChange, sound, onSoundChange }) {
   const [permission, setPermission] = useState(currentPermission);
 
   // permission prompts need a user gesture, so it is only requested from here
@@ -34,6 +34,12 @@ export default function NotificationsSection({ enabled, onChange }) {
       <div className={SECTION}>Notifications</div>
       <Toggle on={enabled && permission === "granted"} label="Browser notifications for new messages" onClick={toggle} />
       <p className={"mt-1 text-xs " + (permission === "denied" ? "text-warn" : "text-faint")}>{HINTS[permission]}</p>
+      <div className="mt-2">
+        <Toggle on={sound} label="Play a sound for new messages" onClick={() => onSoundChange(!sound)} />
+        <p className="mt-1 text-xs text-faint">
+          Chats with new messages also get a +N badge in the sidebar. Neither shows for the chat you're looking at.
+        </p>
+      </div>
     </section>
   );
 }

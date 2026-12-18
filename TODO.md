@@ -26,9 +26,7 @@
     
 - Implementar Command Palette (CTRL + K).
     
-- Implementar notificações do navegador para novas mensagens. [feito]
-    
-- Implementar toast e áudio nas notificações.
+- Implementar notificações com toast e áudio. [feito]
     
 - Adicionar sons de entrada e saída nas calls.
     
