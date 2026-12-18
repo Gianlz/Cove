@@ -11,6 +11,7 @@ import useMessages from "./state/useMessages";
 import useTyping from "./state/useTyping";
 import { mergeMessages, upsert } from "./lib/collections";
 import { loadSettings, saveSettings } from "./lib/settings";
+import { playCallSound } from "./lib/callSounds";
 import { IconMessageSquare } from "./components/icons";
 import { BootErrorScreen, SplashScreen } from "./components/screens";
 
@@ -50,6 +51,7 @@ export default function App() {
   const outboxRef = useRef([]);
   const callRef = useRef(null);
   const callRoomRef = useRef(null);
+  const callPeerIDs = useRef(new Set()); // peers in our call, to chime once per join/leave
   const pendingSignals = useRef([]);
   const active = channels.find((ch) => ch.id === activeID) || null;
   const callPeers = rosters[callChannel] || EMPTY_LIST;
@@ -155,13 +157,22 @@ export default function App() {
           setRosters(Object.fromEntries(Object.entries(evt.rooms).map(([id, peers]) => [id, Object.values(peers)])));
           break;
         case "call.start":
+          if (callRoomRef.current !== evt.channel_id) playCallSound("selfJoin");
+          callPeerIDs.current = new Set(evt.peers.map((p) => p.id));
           setCallRoom(evt.channel_id);
           setRosters((prev) => ({ ...prev, [evt.channel_id]: evt.peers }));
           break;
         case "call.peer-joined":
+          if (evt.channel_id === callRoomRef.current && !callPeerIDs.current.has(evt.peer.id)) {
+            callPeerIDs.current.add(evt.peer.id);
+            playCallSound("peerJoin");
+          }
           setRosters((prev) => ({ ...prev, [evt.channel_id]: upsert(prev[evt.channel_id] || [], evt.peer) }));
           break;
         case "call.peer-left":
+          if (evt.channel_id === callRoomRef.current && callPeerIDs.current.delete(evt.user_id)) {
+            playCallSound("peerLeave");
+          }
           setRosters((prev) => ({
             ...prev,
             [evt.channel_id]: (prev[evt.channel_id] || []).filter((x) => x.id !== evt.user_id),
@@ -240,6 +251,7 @@ export default function App() {
         wsRef.current = null;
         setTyping({});
         setRosters({});
+        if (callRoomRef.current && !closedByUs) playCallSound("selfLeave");
         setCallRoom(null);
         if (!closedByUs) {
           timer = setTimeout(connect, retryMs);
@@ -318,6 +330,7 @@ export default function App() {
 
   const leaveCall = useCallback(() => {
     sendEvent({ type: "call.leave", channel_id: callChannel });
+    if (callRoomRef.current) playCallSound("selfLeave");
     setCallRoom(null);
   }, [callChannel, sendEvent, setCallRoom]);
 
