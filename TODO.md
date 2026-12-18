@@ -28,7 +28,7 @@
     
 - Implementar notificações com toast e áudio.
     
-- Adicionar sons de entrada e saída nas calls.
+- Adicionar sons de entrada e saída nas calls. [feito]
     
 
 ### P2 — Funcionalidades
