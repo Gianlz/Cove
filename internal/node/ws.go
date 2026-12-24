@@ -28,6 +28,9 @@ type uiEvent struct {
 	Blob      *store.BlobInfo `json:"blob"`
 	To        string          `json:"to"`
 	Data      json.RawMessage `json:"data"`
+	Ref       string          `json:"ref"`     // message: client id, echoed in the reply
+	Session   string          `json:"session"` // call.join: the browser's call instance
+	Resume    bool            `json:"resume"`  // call.join: reconnecting to a call still running
 }
 
 type Hub struct {
@@ -141,7 +144,7 @@ func (c *UIClient) readPump() {
 		close(c.done)
 		c.hub.remove(c)
 		c.conn.Close()
-		c.hub.node.leaveCall(c, "")
+		c.hub.node.detachCall(c)
 	}()
 	c.conn.SetReadLimit(64 << 10)
 	c.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
@@ -192,23 +195,32 @@ func (n *Node) handleUIEvent(c *UIClient, evt *uiEvent) {
 }
 
 func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
+	// every reply carries the ref, so the browser knows which message it is about
+	ack := func() {
+		if evt.Ref != "" {
+			c.sendEvent(map[string]any{"type": "message.ack", "ref": evt.Ref})
+		}
+	}
+	fail := func(reason string) {
+		c.sendEvent(map[string]any{"type": "error", "message": reason, "ref": evt.Ref})
+	}
 	body := strings.TrimSpace(evt.Body)
 	if body == "" && evt.Blob == nil {
 		return
 	}
 	if utf8.RuneCountInString(body) > maxBodyLen {
-		c.sendEvent(map[string]any{"type": "error", "message": "message too long"})
+		fail("message too long")
 		return
 	}
 	user := n.identity()
 	if user.ID == "" {
-		c.sendEvent(map[string]any{"type": "error", "message": "set a username first"})
+		fail("set a username first")
 		return
 	}
 	// DM channels: only the pair may post
 	if !channelForUser(evt.ChannelID, user.ID) {
 		logging.Audit("message.send", logging.Denied, "actor", user.ID, "target", evt.ChannelID, "reason", "not_dm_member")
-		c.sendEvent(map[string]any{"type": "error", "message": "not a member of this DM"})
+		fail("not a member of this DM")
 		return
 	}
 
@@ -217,7 +229,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 	if evt.Blob != nil {
 		// the blob must already exist on this node (uploaded via /api/upload)
 		if !n.blobExists(evt.Blob.ID) {
-			c.sendEvent(map[string]any{"type": "error", "message": "blob not found — upload again"})
+			fail("blob not found — upload again")
 			return
 		}
 		blob = &store.BlobInfo{
@@ -244,9 +256,18 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 		CreatedAt:  time.Now().UnixMilli(),
 		Blob:       blob,
 	}
-	if err := n.deliverMessage(m, ""); err != nil {
-		c.sendEvent(map[string]any{"type": "error", "message": "could not save message"})
+	if evt.Ref != "" {
+		if _, sent := n.sentRefs.LoadOrStore(evt.Ref, true); sent {
+			ack()
+			return
+		}
 	}
+	if err := n.deliverMessage(m, ""); err != nil {
+		n.sentRefs.Delete(evt.Ref)
+		fail("could not save message")
+		return
+	}
+	ack()
 }
 
 // uiTyping pings peer nodes only — no local echo (your own tabs never show
@@ -268,5 +289,5 @@ func (n *Node) uiJoinCall(c *UIClient, evt *uiEvent) {
 	if user.ID == "" || evt.ChannelID == "" || !channelForUser(evt.ChannelID, user.ID) {
 		return
 	}
-	n.joinCall(c, evt.ChannelID)
+	n.joinCall(c, evt.ChannelID, evt.Session, evt.Resume)
 }

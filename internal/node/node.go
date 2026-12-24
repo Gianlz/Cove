@@ -2,6 +2,7 @@ package node
 
 import (
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,9 +28,16 @@ type Node struct {
 
 	identityMu sync.RWMutex
 	mu         sync.Mutex
-	calls      map[string]map[string]store.Friend
-	callOwner  *UIClient
+	calls      map[string]map[string]callPeer
+	callOwner  *UIClient // nil while a dropped call waits to be resumed
 	callRoom   string
+	// callSession, callDetach, callHolds and callGrace: see calls.go
+	callSession string
+	callDetach  *time.Timer
+	callHolds   map[[2]string]*time.Timer
+	callGrace   time.Duration
+
+	sentRefs sync.Map // UI message refs already saved, so a resend is not a duplicate
 
 	// p2p knobs (tests override)
 	addrsFn       func() []string // nil = detect global IPv6
@@ -51,10 +59,12 @@ func New(db *store.DB, blobsDir string) (*Node, error) {
 		ident:         ident,
 		userID:        db.MetaGet("user_id"),
 		userName:      db.MetaGet("user_name"),
-		calls:         map[string]map[string]store.Friend{},
+		calls:         map[string]map[string]callPeer{},
+		callHolds:     map[[2]string]*time.Timer{},
+		callGrace:     defaultCallGrace,
 		autoIntroduce: true,
 	}
-	n.selfSeq.Store(time.Now().UnixMilli())
+	n.bumpSelfSeq()
 	n.hub = newHub(n)
 	n.peers = newPeerMgr(n)
 	return n, nil
@@ -93,6 +103,17 @@ func (n *Node) P2PPort() int {
 // SelfAddrs exposes the advertised address set (startup banner).
 func (n *Node) SelfAddrs() []string { return n.selfAddrs() }
 
+// bumpSelfSeq versions our address set. Friends ignore anything not newer than
+// what they have, so it is persisted and never goes back, even if the clock does.
+func (n *Node) bumpSelfSeq() {
+	last, _ := strconv.ParseInt(n.db.MetaGet("self_seq"), 10, 64)
+	seq := max(time.Now().UnixMilli(), last+1, n.selfSeq.Load()+1)
+	n.selfSeq.Store(seq)
+	if err := n.db.MetaSet("self_seq", strconv.FormatInt(seq, 10)); err != nil {
+		slog.Warn("could not save address version", "component", "p2p", "err", err)
+	}
+}
+
 // watchAddrs re-checks our addresses and gossips changes (prefix rotation,
 // new privacy address) to friends.
 func (n *Node) watchAddrs(every time.Duration) {
@@ -117,7 +138,7 @@ func (n *Node) watchAddrs(every time.Duration) {
 			}
 		}
 		last = cur
-		n.selfSeq.Store(time.Now().UnixMilli())
+		n.bumpSelfSeq()
 		telemetry.PeerAddrs.Set(float64(len(cur)))
 		slog.Info("addresses changed", "component", "p2p", "addrs", len(cur))
 		n.peers.announceAddrs()

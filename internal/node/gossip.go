@@ -48,10 +48,10 @@ func (m *PeerMgr) sendChannel(ch store.Channel, except string) {
 	})
 }
 
-func (m *PeerMgr) gossipCall(chID, action string) {
+func (m *PeerMgr) gossipCall(chID, action, session string) {
 	m.forEachConn(func(c *peerConn) {
 		if channelForUser(chID, c.peerID) {
-			c.sendJSON(peerMsg{Type: "call.event", ChannelID: chID, Action: action})
+			c.sendJSON(peerMsg{Type: "call.event", ChannelID: chID, Action: action, ID: session})
 		}
 	})
 }

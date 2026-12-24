@@ -425,7 +425,7 @@ func (m *PeerMgr) register(c *peerConn) bool {
 		case c.outbound == old.outbound:
 			delete(m.conns, peerID)
 			old.close()
-			n.dropPeerCalls(peerID)
+			n.holdPeerCalls(peerID)
 		case c.outbound == lowerDials:
 			delete(m.conns, peerID)
 			old.close()
@@ -487,7 +487,7 @@ func (m *PeerMgr) register(c *peerConn) bool {
 	}
 	n.mu.Lock()
 	if chID := n.callRoom; chID != "" && channelForUser(chID, peerID) {
-		c.sendJSON(peerMsg{Type: "call.event", ChannelID: chID, Action: "join"})
+		c.sendJSON(peerMsg{Type: "call.event", ChannelID: chID, Action: "join", ID: n.callSession})
 	}
 	n.mu.Unlock()
 	m.introduce(peerID)
@@ -534,7 +534,7 @@ func (m *PeerMgr) handlePeerMsg(c *peerConn, msg *peerMsg) {
 			return
 		}
 		if msg.Type == "call.event" {
-			n.peerCallEvent(msg.ChannelID, c.peerID, msg.Action)
+			n.peerCallEvent(msg.ChannelID, c.peerID, msg.Action, msg.ID)
 		} else {
 			n.deliverSignal(c.peerID, msg.ChannelID, msg.Data)
 		}

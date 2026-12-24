@@ -267,7 +267,7 @@ export default function Chat({
 
       {/* fixed height: the composer never jumps when the indicator appears */}
       <div aria-live="polite" className="h-5 shrink-0 truncate px-5 font-ui text-xs text-mute">
-        {typingLabel(typists)}
+        {connected ? typingLabel(typists) : "Messages will send when the connection returns"}
       </div>
 
       <div className="px-5 pb-5">

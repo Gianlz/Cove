@@ -19,14 +19,19 @@ import (
 	"time"
 )
 
-// Names lists the DNS names and IPs the certificate should cover: localhost,
-// the machine's hostname, and every address on its interfaces.
-func Names() (dns []string, ips []net.IP) {
+// Names lists the DNS names and IPs the certificate should cover for a UI
+// listening on listen. A loopback UI needs only the local names, so the
+// certificate (and the browser's acceptance of it) survives address changes.
+// Otherwise: also the hostname and every address on the interfaces.
+func Names(listen net.IP) (dns []string, ips []net.IP) {
 	dns = []string{"localhost"}
+	ips = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	if listen.IsLoopback() {
+		return dns, ips
+	}
 	if h, err := os.Hostname(); err == nil && h != "" {
 		dns = append(dns, h)
 	}
-	ips = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
 	if addrs, err := net.InterfaceAddrs(); err == nil {
 		for _, a := range addrs {
 			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() {
