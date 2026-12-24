@@ -131,7 +131,7 @@ func main() {
 	}()
 	var served net.Listener = listener
 	if useTLS {
-		dns, ips := uicert.Names()
+		dns, ips := uicert.Names(listener.Addr().(*net.TCPAddr).IP)
 		cert, err := uicert.Load(dataDir, dns, ips)
 		if err != nil {
 			logging.Fatal("ui certificate", err)

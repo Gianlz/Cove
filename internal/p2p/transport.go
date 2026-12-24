@@ -35,6 +35,10 @@ type Transport struct {
 	tr   *quic.Transport
 	ln   *quic.Listener
 	port int
+
+	ctx      context.Context // cancelled by Close or when the listener dies
+	cancel   context.CancelFunc
+	accepted chan *Conn // inbound links that opened their control stream
 }
 
 // Listen binds the UDP socket: "[::]:8080" in production (IPv6 only is ever
@@ -55,10 +59,14 @@ func Listen(id *Identity, bind string) (*Transport, error) {
 		udp.Close()
 		return nil, err
 	}
-	return &Transport{
+	ctx, cancel := context.WithCancel(context.Background())
+	t := &Transport{
 		id: id, udp: udp, tr: tr, ln: ln,
 		port: udp.LocalAddr().(*net.UDPAddr).Port,
-	}, nil
+		ctx:  ctx, cancel: cancel, accepted: make(chan *Conn),
+	}
+	go t.acceptLoop()
+	return t, nil
 }
 
 // Port is the bound UDP port (resolves ":0" binds).
@@ -66,6 +74,7 @@ func (t *Transport) Port() int { return t.port }
 
 // Close shuts the listener and socket down.
 func (t *Transport) Close() error {
+	t.cancel()
 	t.ln.Close()
 	err := t.tr.Close()
 	t.udp.Close()
@@ -94,18 +103,46 @@ func newConn(qc *quic.Conn, ctrl *quic.Stream) (*Conn, error) {
 // Accept waits for the next inbound peer that opened its control stream. The
 // caller is NOT yet authorized: check Conn.Fingerprint before trusting it.
 func (t *Transport) Accept(ctx context.Context) (*Conn, error) {
-	qc, err := t.ln.Accept(ctx)
-	if err != nil {
-		return nil, err
+	select {
+	case c := <-t.accepted:
+		return c, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-t.ctx.Done():
+		return nil, net.ErrClosed
 	}
-	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+}
+
+// acceptLoop waits for each inbound connection's control stream on its own
+// goroutine, so a stalled one does not delay the others.
+func (t *Transport) acceptLoop() {
+	defer t.cancel()
+	for {
+		qc, err := t.ln.Accept(t.ctx)
+		if err != nil {
+			return
+		}
+		go t.await(qc)
+	}
+}
+
+func (t *Transport) await(qc *quic.Conn) {
+	sctx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
 	defer cancel()
 	ctrl, err := qc.AcceptStream(sctx)
 	if err != nil {
 		qc.CloseWithError(2, "no control stream")
-		return nil, err
+		return
 	}
-	return newConn(qc, ctrl)
+	c, err := newConn(qc, ctrl)
+	if err != nil {
+		return
+	}
+	select {
+	case t.accepted <- c:
+	case <-t.ctx.Done():
+		c.Close()
+	}
 }
 
 // Dial connects to a friend at any of addrs ("[v6]:port"), racing them and

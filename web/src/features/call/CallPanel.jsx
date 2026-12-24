@@ -61,6 +61,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
     const pc = new RTCPeerConnection();
     const entry = {
       id: p.id,
+      session: p.session,
       pc,
       polite: me.id < p.id,
       makingOffer: false,
@@ -137,7 +138,8 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
   useEffect(() => {
     if (!micSettled) return;
     for (const [id, entry] of pcs.current) {
-      if (!peers.some((p) => p.id === id)) {
+      // gone, or rejoined with fresh WebRTC state (recreated below)
+      if (!peers.some((p) => p.id === id && p.session === entry.session)) {
         entry.pc.close();
         entry.analyser?.src.disconnect();
         entry.gain?.disconnect();

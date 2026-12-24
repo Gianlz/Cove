@@ -45,6 +45,7 @@ func newTestNode(t *testing.T, name string) *testNode {
 	}
 	node.uiKey = "key-" + name
 	node.allowLocal = true
+	node.callGrace = 1200 * time.Millisecond
 	if err := node.setIdentityName(name); err != nil {
 		t.Fatal(err)
 	}

@@ -64,8 +64,8 @@ func TestShutdownSaysGoodbye(t *testing.T) {
 	}
 }
 
-// A restarted friend who is back in the call must reappear in our roster and
-// be reachable by signals, even though we still held their stale link.
+// A friend in the call whose link is replaced must stay in our roster and be
+// reachable by signals over the new one.
 func TestRestartedFriendRejoinsCall(t *testing.T) {
 	a, b := newTestNode(t, "alice"), newTestNode(t, "bob")
 	linkNodes(t, a, b)
@@ -82,13 +82,19 @@ func TestRestartedFriendRejoinsCall(t *testing.T) {
 	if hi.userID < lo.userID {
 		lo, hi, loUI, hiUI = hi, lo, hiUI, loUI
 	}
+	stale := connTo(hi, lo)
 	lo.peers.mu.Lock()
 	delete(lo.peers.conns, hi.userID)
 	lo.peers.mu.Unlock()
 
-	// hi drops lo's stale call state, then lo re-announces itself.
-	uiWait(t, hiUI, "call.peer-left")
-	uiWait(t, hiUI, "call.peer-joined")
+	deadline := time.Now().Add(3 * time.Second)
+	for connTo(lo, hi) == nil || connTo(hi, lo) == stale || connTo(hi, lo) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the link was never replaced")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(2 * hi.callGrace) // the re-announce must have cancelled the hold
 
 	loUI.WriteJSON(map[string]any{"type": "call.signal", "to": hi.userID, "data": map[string]string{"sdp": "offer-after-restart"}})
 	if evt := uiWait(t, hiUI, "call.signal"); evt["from"] != lo.userID {

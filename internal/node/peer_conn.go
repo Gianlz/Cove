@@ -69,7 +69,7 @@ func (m *PeerMgr) unregister(c *peerConn) {
 		f.Online = false
 		m.node.hub.broadcastUI(map[string]any{"type": "peer.offline", "friend": f})
 	}
-	m.node.dropPeerCalls(c.peerID)
+	m.node.holdPeerCalls(c.peerID)
 	m.mu.Unlock()
 }
 

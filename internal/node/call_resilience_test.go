@@ -3,6 +3,9 @@ package node
 import (
 	"fmt"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // closeLink kills the live link from->to, the way a network blip would.
@@ -17,57 +20,86 @@ func closeLink(t *testing.T, from, to *testNode) {
 	c.close()
 }
 
-// After a link blip the nodes reconnect, and both users are still in the
-// call. Each node must learn again that the other is in the call, otherwise
-// the call UI keeps showing the peer as gone and tears down its WebRTC link.
-func TestCallRosterRestoredAfterLinkBlip(t *testing.T) {
-	a, b := newTestNode(t, "alice"), newTestNode(t, "bob")
+// startCall puts both nodes' UIs in the same call.
+func startCall(t *testing.T) (a, b *testNode, aUI, bUI *websocket.Conn) {
+	t.Helper()
+	a, b = newTestNode(t, "alice"), newTestNode(t, "bob")
 	linkNodes(t, a, b)
-	aUI, bUI := uiConnect(t, a), uiConnect(t, b)
-
-	aUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1"})
+	aUI, bUI = uiConnect(t, a), uiConnect(t, b)
+	aUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1", "session": "a1"})
 	uiWait(t, aUI, "call.start")
 	uiWait(t, bUI, "call.peer-joined")
-	bUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1"})
+	bUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1", "session": "b1"})
 	uiWait(t, bUI, "call.start")
 	uiWait(t, aUI, "call.peer-joined")
-
-	closeLink(t, a, b)
-	uiWait(t, aUI, "call.peer-left")
-	uiWait(t, bUI, "call.peer-left")
-	waitConnected(t, a, b)
-	waitConnected(t, b, a)
-
-	uiWait(t, aUI, "call.peer-joined") // bob is still in the call
-	uiWait(t, bUI, "call.peer-joined") // alice is still in the call
+	return a, b, aUI, bUI
 }
 
-// After a link blip both users are still in the call, so a WebRTC signal sent
-// from one to the other must still be delivered.
-func TestCallSignalsFlowAfterLinkBlip(t *testing.T) {
-	a, b := newTestNode(t, "alice"), newTestNode(t, "bob")
-	linkNodes(t, a, b)
-	aUI, bUI := uiConnect(t, a), uiConnect(t, b)
-
-	aUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1"})
-	uiWait(t, aUI, "call.start")
-	uiWait(t, bUI, "call.peer-joined")
-	bUI.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1"})
-	uiWait(t, bUI, "call.start")
-	uiWait(t, aUI, "call.peer-joined")
-
+// A link blip shorter than the grace period must not remove anyone, or the
+// call UI tears down WebRTC links that are still carrying audio.
+func TestCallSurvivesLinkBlip(t *testing.T) {
+	a, b, aUI, bUI := startCall(t)
 	closeLink(t, a, b)
-	uiWait(t, aUI, "call.peer-left")
-	uiWait(t, bUI, "call.peer-left")
 	waitConnected(t, a, b)
 	waitConnected(t, b, a)
+	time.Sleep(2 * a.callGrace)
 
-	// the UI only signals peers in its roster, so wait for bob to reappear
-	uiWait(t, aUI, "call.peer-joined")
-	aUI.WriteJSON(map[string]any{"type": "call.signal", "to": b.userID, "data": map[string]string{"sdp": "offer-after-blip"}})
-	evt := uiWait(t, bUI, "call.signal")
-	if evt["from"] != a.userID {
-		t.Fatalf("signal from: %v", evt["from"])
+	// the next call event each UI sees is this signal: no leave before it
+	aUI.WriteJSON(map[string]any{"type": "call.signal", "to": b.userID, "data": map[string]string{"sdp": "after-blip"}})
+	for {
+		var evt map[string]any
+		if err := bUI.ReadJSON(&evt); err != nil {
+			t.Fatal(err)
+		}
+		if evt["type"] == "call.peer-left" {
+			t.Fatal("peer removed by a short blip")
+		}
+		if evt["type"] == "call.signal" {
+			break
+		}
+	}
+}
+
+// A friend who stays gone is removed once the grace period ends.
+func TestCallDropsFriendAfterGrace(t *testing.T) {
+	_, b, aUI, _ := startCall(t)
+	b.Shutdown()
+	uiWait(t, aUI, "call.peer-left")
+}
+
+func TestCallResumeAfterUIDrop(t *testing.T) {
+	a, _, aUI, bUI := startCall(t)
+	aUI.Close()
+	again := uiConnect(t, a)
+	again.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1", "session": "a1", "resume": true})
+	if got := uiWait(t, again, "call.start")["peers"].([]any); len(got) != 1 {
+		t.Fatalf("resumed roster: %v", got)
+	}
+	time.Sleep(2 * a.callGrace)
+	uiNoEvent(t, bUI, "call.peer-left", 300*time.Millisecond)
+}
+
+func TestCallLeftWhenUINeverReturns(t *testing.T) {
+	a, _, aUI, bUI := startCall(t)
+	aUI.Close()
+	uiWait(t, bUI, "call.peer-left")
+	again := uiConnect(t, a)
+	again.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1", "session": "a1", "resume": true})
+	uiWait(t, again, "call.expired")
+}
+
+// A new session means fresh WebRTC state, so friends must be told even though
+// the user never left their roster.
+func TestCallNewSessionReannounced(t *testing.T) {
+	a, _, aUI, bUI := startCall(t)
+	aUI.Close()
+	again := uiConnect(t, a)
+	again.WriteJSON(map[string]any{"type": "call.join", "channel_id": "c1", "session": "a2"})
+	for {
+		evt := uiWait(t, bUI, "call.peer-joined")
+		if evt["peer"].(map[string]any)["session"] == "a2" {
+			return
+		}
 	}
 }
 

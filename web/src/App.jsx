@@ -18,6 +18,10 @@ import { BootErrorScreen, SplashScreen } from "./components/screens";
 
 const EMPTY_LIST = [];
 const EMPTY_DRAFT = { text: "", pending: null, uploading: false };
+// How long to keep a call on screen while the node is unreachable.
+const CALL_GIVE_UP_MS = 30_000;
+// names one call instance or one outgoing message (randomUUID needs HTTPS)
+const newID = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -47,9 +51,11 @@ export default function App() {
   // call state: roster is gossiped — call.start carries the other participants
   const [callChannel, setCallChannel] = useState(null);
   const [rosters, setRosters] = useState({});
+  const [callSession, setCallSession] = useState("");
 
   const wsRef = useRef(null);
-  const outboxRef = useRef([]);
+  const unsentRef = useRef(new Map()); // messages the node has not confirmed yet, by ref
+  const callSessionRef = useRef("");
   const callRef = useRef(null);
   const callRoomRef = useRef(null);
   const callPeerIDs = useRef(new Set()); // peers in our call, to chime once per join/leave
@@ -65,9 +71,13 @@ export default function App() {
   });
 
   const sendEvent = useCallback((evt) => {
+    // a message is kept until the node confirms it, and resent after a reconnect
+    if (evt.type === "message") {
+      evt = { ...evt, ref: newID() };
+      unsentRef.current.set(evt.ref, evt);
+    }
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(evt));
-    else if (evt.type === "message") outboxRef.current.push(evt);
   }, []);
 
   const upsertFriend = useCallback((f) => {
@@ -78,6 +88,13 @@ export default function App() {
     callRoomRef.current = id;
     pendingSignals.current = [];
     setCallChannel(id);
+  }, []);
+
+  // a new session remounts the call panel, with fresh WebRTC connections
+  const startCallSession = useCallback(() => {
+    callSessionRef.current = newID();
+    setCallSession(callSessionRef.current);
+    return callSessionRef.current;
   }, []);
 
   const attachCallPanel = useCallback((panel) => {
@@ -187,18 +204,43 @@ export default function App() {
             [evt.channel_id]: (prev[evt.channel_id] || []).filter((x) => x.id !== evt.user_id),
           }));
           break;
+        case "call.expired":
+          // the node dropped our call while we were away: join it again
+          if (callRoomRef.current === evt.channel_id) {
+            pendingSignals.current = [];
+            sendEvent({ type: "call.join", channel_id: evt.channel_id, session: startCallSession() });
+          }
+          break;
+        case "call.ended":
+          if (callRoomRef.current) playCallSound("selfLeave");
+          setCallRoom(null);
+          break;
+        case "message.ack":
+          unsentRef.current.delete(evt.ref);
+          break;
         case "call.signal":
           if (callRoomRef.current && (!evt.channel_id || evt.channel_id === callRoomRef.current)) {
             if (callRef.current) callRef.current.onSignal(evt.from, evt.data);
             else pendingSignals.current.push(evt);
           }
           break;
-        case "error":
+        case "error": {
           setError(evt.message);
+          // a refused message goes back into its composer
+          const failed = unsentRef.current.get(evt.ref);
+          if (failed) {
+            unsentRef.current.delete(evt.ref);
+            setDrafts((prev) => {
+              const draft = prev[failed.channel_id] || EMPTY_DRAFT;
+              const text = [failed.body, draft.text].filter(Boolean).join("\n");
+              return { ...prev, [failed.channel_id]: { ...draft, text } };
+            });
+          }
           break;
+        }
       }
     },
-    [setCallRoom, upsertFriend],
+    [setCallRoom, upsertFriend, sendEvent, startCallSession],
   );
 
   // one WebSocket per identified user, with reconnect + outbox
@@ -207,6 +249,7 @@ export default function App() {
     let closedByUs = false;
     let retryMs = 1000;
     let timer;
+    let giveUp;
 
     function connect() {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -217,9 +260,13 @@ export default function App() {
         if (closedByUs) return;
         setConnected(true);
         retryMs = 1000;
-        const out = outboxRef.current;
-        outboxRef.current = [];
-        out.forEach((evt) => ws.send(JSON.stringify(evt)));
+        clearTimeout(giveUp);
+        giveUp = undefined;
+        if (callRoomRef.current) {
+          const room = callRoomRef.current;
+          ws.send(JSON.stringify({ type: "call.join", channel_id: room, session: callSessionRef.current, resume: true }));
+        }
+        unsentRef.current.forEach((evt) => ws.send(JSON.stringify(evt)));
         Promise.all([api("/api/channels"), api("/api/friends")])
           .then(([chs, frs]) => {
             if (wsRef.current !== ws) return;
@@ -259,10 +306,18 @@ export default function App() {
         setConnected(false);
         wsRef.current = null;
         setTyping({});
-        setRosters({});
-        if (callRoomRef.current && !closedByUs) playCallSound("selfLeave");
-        setCallRoom(null);
-        if (!closedByUs) {
+        // the call itself runs between browsers: keep it up while we reconnect
+        const room = closedByUs ? null : callRoomRef.current;
+        setRosters((prev) => (room ? { [room]: prev[room] || [] } : {}));
+        if (room) {
+          retryMs = Math.min(retryMs, 2000);
+          giveUp ??= setTimeout(() => {
+            playCallSound("selfLeave");
+            setCallRoom(null);
+          }, CALL_GIVE_UP_MS);
+        }
+        if (closedByUs) setCallRoom(null);
+        else {
           timer = setTimeout(connect, retryMs);
           retryMs = Math.min(retryMs * 2, 30000);
         }
@@ -273,9 +328,19 @@ export default function App() {
     return () => {
       closedByUs = true;
       clearTimeout(timer);
+      clearTimeout(giveUp);
       wsRef.current?.close();
     };
   }, [user, handleEvent, setCallRoom]);
+
+  // closing or reloading the tab leaves the call at once, without the grace period
+  useEffect(() => {
+    const leave = () => {
+      if (callRoomRef.current) sendEvent({ type: "call.leave", channel_id: callRoomRef.current });
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [sendEvent]);
 
   const openChannel = useCallback((ch) => {
     openTabs.current.add(ch.id);
@@ -334,8 +399,8 @@ export default function App() {
 
   const joinCall = useCallback(() => {
     if (!active || callChannel) return;
-    sendEvent({ type: "call.join", channel_id: active.id });
-  }, [active, callChannel, sendEvent]);
+    sendEvent({ type: "call.join", channel_id: active.id, session: startCallSession() });
+  }, [active, callChannel, sendEvent, startCallSession]);
 
   const leaveCall = useCallback(() => {
     sendEvent({ type: "call.leave", channel_id: callChannel });
@@ -409,7 +474,7 @@ export default function App() {
       </main>
       {callChannelObj && (
         <CallPanel
-          key={callChannel}
+          key={`${callChannel}:${callSession}`}
           panelRef={attachCallPanel}
           me={user}
           channel={callChannelObj}
