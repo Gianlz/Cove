@@ -215,6 +215,7 @@ type blobResp struct {
 // be able to see the message's channel, and the blob must be ours.
 func (n *Node) serveBlobStream(peerID string, s *p2p.Stream) {
 	defer s.Close()
+	defer s.CancelRead(0) // Close ends only our half; an open read half counts against the stream limit
 	s.SetDeadline(time.Now().Add(30 * time.Second))
 	line, err := bufio.NewReaderSize(io.LimitReader(s, 4096), 4096).ReadBytes('\n')
 	if err != nil {
