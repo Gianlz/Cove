@@ -25,7 +25,7 @@ export default function useChatScroll({ messages, history, userID }) {
     }
   }, [history?.loading]);
 
-  // content can grow without a new message — image bytes landing, the pane
+  // content can grow without a new message — image or video landing, the pane
   // itself resizing. Follow along while pinned to the bottom; otherwise the
   // reading position is left alone. load/error don't bubble, hence capture.
   useEffect(() => {
@@ -37,10 +37,12 @@ export default function useChatScroll({ messages, history, userID }) {
     const ro = new ResizeObserver(repin);
     ro.observe(view);
     view.addEventListener("load", repin, true);
+    view.addEventListener("loadedmetadata", repin, true);
     view.addEventListener("error", repin, true);
     return () => {
       ro.disconnect();
       view.removeEventListener("load", repin, true);
+      view.removeEventListener("loadedmetadata", repin, true);
       view.removeEventListener("error", repin, true);
     };
   }, []);

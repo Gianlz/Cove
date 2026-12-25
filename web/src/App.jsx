@@ -43,7 +43,7 @@ export default function App() {
   const { messages, setMessages, history, openTabs, loadHistory } = useMessages();
   const [typing, setTyping] = useTyping();
   const [connected, setConnected] = useState(false);
-  const [lightbox, setLightbox] = useState(null); // { url, name }
+  const [lightbox, setLightbox] = useState(null); // { url, name, kind, mime, size }
   const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
   const [dialog, setDialog] = useState(null); // null | palette | channel | invite | settings
 
@@ -561,7 +561,7 @@ export default function App() {
               onToggleMembers={() => updateSettings({ memberList: !settings.memberList })}
               onBack={closeChat}
               onJoinCall={joinCall}
-              onOpenLightbox={(url, name) => setLightbox({ url, name })}
+              onOpenLightbox={setLightbox}
             />
           ) : (
             <div className="m-auto grid justify-items-center gap-4 p-6 text-center">
@@ -598,9 +598,7 @@ export default function App() {
           onLeave={leaveCall}
         />
       )}
-      <Leave>
-        {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
-      </Leave>
+      <Leave>{lightbox && <Lightbox {...lightbox} onClose={() => setLightbox(null)} />}</Leave>
       <Leave>{dialog === "palette" && <CommandPalette items={paletteItems()} onClose={closeDialog} />}</Leave>
       <Leave>{dialog === "channel" && <CreateChannel onCreate={createChannel} onClose={closeDialog} />}</Leave>
       <Leave>{dialog === "invite" && <InviteDialog onAddFriend={addFriend} onClose={closeDialog} />}</Leave>

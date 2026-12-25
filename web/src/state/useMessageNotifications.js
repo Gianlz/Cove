@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadSettings } from "../lib/settings";
+import { mediaKind } from "../features/chat/attachments";
 import { playMessageSound } from "../lib/messageSound";
 
 // Peer sync re-broadcasts backfilled history as ordinary `message` events;
@@ -23,9 +24,11 @@ function titleFor(msg, channel, friends) {
   return "New message";
 }
 
+const SENT = { image: "sent an image", video: "sent a video", audio: "sent an audio file" };
+
 function bodyFor(msg) {
   let text = (msg.body || "").replace(/\s+/g, " ").trim();
-  if (!text && msg.blob) text = msg.kind === "image" ? "sent an image" : `sent a file: ${msg.blob.name}`;
+  if (!text && msg.blob) text = SENT[mediaKind(msg.blob.mime)] || `sent a file: ${msg.blob.name}`;
   const chars = Array.from(text);
   if (chars.length > MAX_BODY_LEN) text = chars.slice(0, MAX_BODY_LEN - 1).join("") + "…";
   return `${msg.sender_name || "Someone"}: ${text}`;

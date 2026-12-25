@@ -18,6 +18,7 @@ your friends' machines.
 
 - Text channels and direct messages that sync peer to peer and catch up after a disconnect
 - Images and files (up to 25 MB / 2 GB), stored on the sender's machine, resumable
+- Images, GIFs, video (MP4, WebM, MOV) and audio play right in the chat; PDF and text files open in a preview
 - Voice and video calls for 2–5 people, with screen sharing, talking indicators and floating video tiles
 - Typing indicators, paste or drop to attach
 - One file to run: the web UI is embedded in the binary
