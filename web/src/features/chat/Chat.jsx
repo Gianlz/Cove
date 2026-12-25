@@ -5,7 +5,7 @@ import { uploadForm } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import { presenceOf } from "../../components/Avatar";
 import AttachmentTray from "./AttachmentTray";
-import { MAX_FILE, MAX_IMAGE, hasFiles, isImage, namedCopy } from "./attachments";
+import { MAX_FILE, MAX_IMAGE, hasFiles, isImage, isVideo, namedCopy } from "./attachments";
 import ChatHeader from "./ChatHeader";
 import { typingLabel } from "./format";
 import MessageList from "./MessageList";
@@ -88,7 +88,7 @@ export default function Chat({
       let skipped = 0;
       for (const f of fileList) {
         if (f.size > (isImage(f) ? MAX_IMAGE : MAX_FILE)) skipped++;
-        else files.push({ file: namedCopy(f), preview: isImage(f) ? URL.createObjectURL(f) : null });
+        else files.push({ file: namedCopy(f), preview: isImage(f) || isVideo(f) ? URL.createObjectURL(f) : null });
       }
       if (skipped)
         toast(

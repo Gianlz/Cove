@@ -1,18 +1,13 @@
 import { useState } from "react";
 import Avatar, { tintOf } from "../../components/Avatar";
-import { IconCopy, IconDownload, IconFileText } from "../../components/icons";
+import { IconCopy } from "../../components/icons";
 import { toast } from "../../lib/toast";
+import Attachment from "./Attachment";
+import { mediaKind } from "./attachments";
 import LinkedText from "./LinkedText";
 
 function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-export function fmtSize(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 async function copyText(text) {
@@ -32,9 +27,7 @@ export default function Message({ msg, isOwn, grouped, onOpenLightbox }) {
   // from the sender over the encrypted peer link
   const remote = !isOwn && !!blob;
   const url = remote ? `/attachments/${msg.id}/${blob.id}` : `/blobs/${blob?.id}`;
-  const image =
-    msg.kind === "image" &&
-    ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon"].includes(blob?.mime);
+  const image = msg.kind === "image" && mediaKind(blob?.mime) === "image";
 
   return (
     <div
@@ -107,7 +100,7 @@ export default function Message({ msg, isOwn, grouped, onOpenLightbox }) {
                   </div>
                 )}
                 <button
-                  onClick={() => onOpenLightbox(url, blob.name)}
+                  onClick={() => onOpenLightbox({ url, name: blob.name })}
                   aria-label={`Open image ${blob.name}`}
                   className={
                     "max-w-full mt-1 cursor-zoom-in overflow-hidden rounded-xl border border-line transition-colors hover:border-edge " +
@@ -134,22 +127,13 @@ export default function Message({ msg, isOwn, grouped, onOpenLightbox }) {
                 <LinkedText text={msg.body} />
               </div>
             )}
-            <div className="mt-1 max-w-md rounded-xl border border-line bg-field p-3">
-              <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ground text-soft">
-                  <IconFileText className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium text-ink">{blob.name}</div>
-                  <div className="font-ui text-xs text-soft">{fmtSize(blob.size)}</div>
-                </div>
-                <a href={`${url}?name=${encodeURIComponent(blob.name)}`} download={blob.name} className="btn btn-sm">
-                  <IconDownload className="h-4 w-4" />
-                  Download
-                </a>
-              </div>
-              {remote && <p className="mt-2 text-xs text-soft">Available while {msg.sender_name}'s node is online.</p>}
-            </div>
+            <Attachment
+              blob={blob}
+              url={url}
+              remote={remote}
+              senderName={msg.sender_name}
+              onOpenLightbox={onOpenLightbox}
+            />
           </>
         )}
       </div>

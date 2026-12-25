@@ -1,5 +1,5 @@
 import { IconFileText, IconX } from "../../components/icons";
-import { fmtSize } from "./Message";
+import { fmtSize, isVideo } from "./attachments";
 
 // Queued attachments above the composer, with upload progress and retry state.
 export default function AttachmentTray({ pending, uploading, upload, uploadFailed, onRemove }) {
@@ -13,7 +13,16 @@ export default function AttachmentTray({ pending, uploading, upload, uploadFaile
             key={i}
             className="relative flex min-h-14 items-center gap-4 overflow-hidden animate-rise rounded-xl border border-line bg-field pl-4"
           >
-            {entry.preview ? (
+            {entry.preview && isVideo(entry.file) ? (
+              <video
+                src={`${entry.preview}#t=0.001`}
+                muted
+                playsInline
+                preload="metadata"
+                aria-hidden="true"
+                className="-ml-2 h-10 w-10 shrink-0 rounded-sm bg-black object-cover"
+              />
+            ) : entry.preview ? (
               <img src={entry.preview} alt="" className="-ml-2 h-10 w-10 shrink-0 rounded-sm object-cover" />
             ) : (
               <IconFileText className="h-5 w-5 shrink-0 text-soft" />

@@ -69,7 +69,7 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "could not read file")
 		return
 	}
-	mime := http.DetectContentType(head[:nRead])
+	mime := sniffMIME(head[:nRead])
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		httpError(w, http.StatusInternalServerError, "server error")
 		return
@@ -119,8 +119,9 @@ func (n *Node) upload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// serveBlob serves stored blobs. Only raster images are served inline;
-// everything else (including SVG/HTML) is a forced download with nosniff.
+// serveBlob serves stored blobs. Only inlineMIME types (images, video, audio,
+// PDF) are shown by the browser; everything else (including SVG/HTML) is a
+// forced download with nosniff.
 func (n *Node) serveBlob(w http.ResponseWriter, r *http.Request) {
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err != nil || !net.ParseIP(host).IsLoopback() {
 		http.NotFound(w, r)
@@ -146,7 +147,7 @@ func (n *Node) serveBlob(w http.ResponseWriter, r *http.Request) {
 	head := make([]byte, 512)
 	nRead, _ := io.ReadFull(f, head)
 	f.Seek(0, io.SeekStart)
-	contentType := http.DetectContentType(head[:nRead])
+	contentType := sniffMIME(head[:nRead])
 
 	setBlobHeaders(w.Header(), contentType, r.URL.Query().Get("name"))
 	http.ServeContent(w, r, id, info.ModTime(), f)
@@ -191,7 +192,7 @@ func (n *Node) servePeerAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.URL.Query().Get("name")
-	setBlobHeaders(w.Header(), http.DetectContentType(head), name)
+	setBlobHeaders(w.Header(), sniffMIME(head), name)
 	http.ServeContent(w, r, id, time.Time{}, rb)
 }
 
@@ -388,12 +389,4 @@ func setBlobHeaders(headers http.Header, contentType, name string) {
 		}
 		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	}
-}
-
-func inlineMIME(mime string) bool {
-	switch mime {
-	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon":
-		return true
-	}
-	return false
 }

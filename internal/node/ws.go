@@ -239,7 +239,7 @@ func (n *Node) uiMessage(c *UIClient, evt *uiEvent) {
 			MIME:   evt.Blob.MIME,
 			Origin: n.identity().ID,
 		}
-		if inlineMIME(blob.MIME) {
+		if imageMIME(blob.MIME) {
 			kind = "image"
 		} else {
 			kind = "file"
