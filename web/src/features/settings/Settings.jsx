@@ -1,8 +1,11 @@
-import { useEffect } from "react";
-import { IconMic, IconMicOff } from "../../components/icons";
+import { useEffect, useState } from "react";
+import { IconBell, IconMic, IconUsers, IconX } from "../../components/icons";
+import { useLeaving } from "../../components/Leave";
+import Modal from "../../components/Modal";
+import { isBluetooth } from "../../lib/audio";
 import NotificationsSection from "./NotificationsSection";
 import PeersSection from "./PeersSection";
-import { SECTION } from "./styles";
+import { HINT, SECTION } from "./styles";
 import Toggle from "./Toggle";
 import useAudioTest from "./useAudioTest";
 
@@ -13,25 +16,37 @@ import useAudioTest from "./useAudioTest";
 
 const METER_MAX = 0.2; // RMS span of the meter bar; the threshold marker sits inside it
 
-export default function Settings({ settings, onChange, friends, onAddFriend, onRemoveFriend, onClose }) {
-  const { mics, cams, spks, monitor, setMonitor, meterLevel, err } = useAudioTest(settings);
+const TABS = [
+  { id: "voice", label: "Voice and video", icon: IconMic },
+  { id: "alerts", label: "Notifications", icon: IconBell },
+  { id: "friends", label: "Friends", icon: IconUsers },
+];
 
+export default function Settings({
+  settings,
+  onChange,
+  friends,
+  onAddFriend,
+  onRemoveFriend,
+  onClose,
+  initialTab = "voice",
+}) {
+  const { mics, cams, spks, testing, setTesting, micLabel, monitor, setMonitor, meterLevel, err } =
+    useAudioTest(settings);
+  const [tab, setTab] = useState(initialTab);
+
+  // let go of the mic at once, not after the window has faded out
+  const leaving = useLeaving();
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    if (leaving) setTesting(false);
+  }, [leaving, setTesting]);
 
   const hot = meterLevel > settings.threshold;
   const pct = Math.min(100, (meterLevel / METER_MAX) * 100);
   const markerPct = Math.min(100, (settings.threshold / METER_MAX) * 100);
 
   const select = (value, list, onPick) => (
-    <select
-      value={value}
-      onChange={(e) => onPick(e.target.value)}
-      className="h-8 w-full rounded-lg border border-line bg-pop px-2 text-sm text-txt"
-    >
+    <select value={value} onChange={(e) => onPick(e.target.value)} className="input">
       <option value="">System default</option>
       {value && !list.some((d) => d.deviceId === value) && <option value={value}>Previously used device</option>}
       {list.map((d) => (
@@ -42,135 +57,199 @@ export default function Settings({ settings, onChange, friends, onAddFriend, onR
     </select>
   );
 
+  const pickTab = (id) => {
+    setTab(id);
+    setTesting(false); // the mic is only open while you can see the test
+  };
+
   return (
-    <div
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-deep/95 p-6 backdrop-blur-sm"
-      onClick={onClose}
-      role="dialog"
-      aria-label="Settings"
-    >
-      <div
-        className="pop-in max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-line bg-card shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="border-b border-white/[0.08] px-4 py-3">
-          <h2 className="font-ui text-base font-bold text-bright">Settings</h2>
-          <p className="text-xs text-mute">Devices and processing apply to your next call.</p>
-        </div>
+    <Modal label="Settings" onClose={onClose} className="h-[min(720px,calc(100dvh-32px))] w-full max-w-4xl">
+      <div className="flex h-full max-md:flex-col">
+        <nav
+          aria-label="Settings sections"
+          className="flex shrink-0 gap-1 border-line bg-side p-3 max-md:overflow-x-auto max-md:border-b md:w-56 md:flex-col md:border-r"
+        >
+          <h2 className="px-3 pb-3 pt-2 font-ui text-lg font-bold text-ink max-md:hidden">Settings</h2>
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => pickTab(id)}
+              aria-current={tab === id ? "page" : undefined}
+              data-autofocus={tab === id ? "" : undefined}
+              className={
+                "flex h-10 shrink-0 items-center gap-3 rounded-lg px-3 text-sm transition-colors " +
+                (tab === id ? "bg-pick text-ink" : "text-soft hover:bg-hover hover:text-ink")
+              }
+            >
+              <Icon className="h-4 w-4 shrink-0 max-md:hidden" />
+              {label}
+            </button>
+          ))}
+        </nav>
 
-        <div className="flex flex-col gap-4 p-4">
-          <NotificationsSection
-            enabled={settings.notifications}
-            onChange={(v) => onChange({ notifications: v })}
-            sound={settings.messageSound}
-            onSoundChange={(v) => onChange({ messageSound: v })}
-          />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex h-16 shrink-0 items-center justify-between border-b border-line pl-6 pr-4">
+            <h2 className="font-semibold text-ink">{TABS.find((t) => t.id === tab).label}</h2>
+            <button onClick={onClose} aria-label="Close settings" className="icon-btn">
+              <IconX className="h-4 w-4" />
+            </button>
+          </div>
 
-          <section>
-            <div className={SECTION}>Devices</div>
-            <div className="flex flex-col gap-2">
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-dim">Microphone</span>
-                {select(settings.micId, mics, (v) => onChange({ micId: v }))}
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-dim">Camera</span>
-                {select(settings.camId, cams, (v) => onChange({ camId: v }))}
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-dim">Speaker</span>
-                {select(settings.speakerId, spks, (v) => onChange({ speakerId: v }))}
-              </label>
-            </div>
-          </section>
+          <div key={tab} className="grid flex-1 animate-fade content-start gap-8 overflow-y-auto p-6">
+            {tab === "friends" && (
+              <PeersSection friends={friends} onAddFriend={onAddFriend} onRemoveFriend={onRemoveFriend} />
+            )}
 
-          <section>
-            <div className={SECTION}>Test microphone</div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setMonitor((m) => !m)}
-                title={monitor ? "Stop hearing yourself" : "Hear yourself (loopback)"}
-                aria-label={monitor ? "Stop hearing yourself" : "Hear yourself (loopback)"}
-                className={
-                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors duration-200 " +
-                  (monitor ? "bg-ok/15 text-ok hover:bg-ok/25" : "text-mute hover:bg-white/[0.06] hover:text-dim")
-                }
-              >
-                {monitor ? <IconMic className="h-4 w-4" /> : <IconMicOff className="h-4 w-4" />}
-              </button>
-              <div className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-deep">
-                <div
-                  className={"h-full rounded-full transition-[width] duration-100 " + (hot ? "bg-bad" : "bg-ok")}
-                  style={{ width: pct + "%" }}
+            {tab === "alerts" && (
+              <>
+                <NotificationsSection
+                  enabled={settings.notifications}
+                  onChange={(v) => onChange({ notifications: v })}
+                  sound={settings.messageSound}
+                  onSoundChange={(v) => onChange({ messageSound: v })}
                 />
-                <div className="absolute inset-y-0 w-px bg-warn" style={{ left: markerPct + "%" }} />
-              </div>
-            </div>
-            <p className="mt-1 text-xs text-faint">
-              {err ||
-                (monitor
-                  ? "Loopback on — use headphones. The amber marker is your sensitivity threshold."
-                  : "Loopback muted — the meter still shows your level.")}
-            </p>
-          </section>
+                <section>
+                  <h3 className={SECTION}>Other sounds</h3>
+                  <Toggle
+                    on={settings.callSounds}
+                    label="When people join or leave your call"
+                    onClick={() => onChange({ callSounds: !settings.callSounds })}
+                  />
+                  <Toggle
+                    on={settings.welcomeSound}
+                    label="Welcome sound when Cove opens"
+                    onClick={() => onChange({ welcomeSound: !settings.welcomeSound })}
+                  />
+                </section>
+              </>
+            )}
 
-          <section>
-            <div className={SECTION}>Audio processing</div>
-            <Toggle
-              on={settings.noiseSuppression}
-              label="Noise suppression"
-              onClick={() => onChange({ noiseSuppression: !settings.noiseSuppression })}
-            />
-            <Toggle
-              on={settings.echoCancellation}
-              label="Echo cancellation"
-              onClick={() => onChange({ echoCancellation: !settings.echoCancellation })}
-            />
-            <Toggle
-              on={settings.autoGainControl}
-              label="Automatic gain control"
-              onClick={() => onChange({ autoGainControl: !settings.autoGainControl })}
-            />
-          </section>
+            {tab === "voice" && (
+              <>
+                <section>
+                  <h3 className={SECTION}>Devices</h3>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <label className="grid gap-1.5 md:col-span-2">
+                      <span className="text-sm text-soft">Microphone</span>
+                      {select(settings.micId, mics, (v) => onChange({ micId: v }))}
+                    </label>
+                    <label className="grid gap-1.5">
+                      <span className="text-sm text-soft">Speaker</span>
+                      {select(settings.speakerId, spks, (v) => onChange({ speakerId: v }))}
+                    </label>
+                    <label className="grid gap-1.5">
+                      <span className="text-sm text-soft">Camera</span>
+                      {select(settings.camId, cams, (v) => onChange({ camId: v }))}
+                    </label>
+                  </div>
+                  <p className={HINT}>
+                    {mics.length === 0 &&
+                      "Device names show up once the browser allows the microphone: test it below. "}
+                    Changes apply to your next call.
+                  </p>
+                  <div className="mt-3">
+                    <Toggle
+                      on={settings.avoidBluetoothMic}
+                      label="Keep Bluetooth headset sound clear"
+                      hint={`A Bluetooth headset drops to phone-call sound while its own microphone is on. "System default" uses your computer's microphone instead.`}
+                      onClick={() => onChange({ avoidBluetoothMic: !settings.avoidBluetoothMic })}
+                    />
+                  </div>
+                </section>
 
-          <section>
-            <div className={SECTION}>Talking sensitivity</div>
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                min="0.005"
-                max="0.1"
-                step="0.005"
-                value={settings.threshold}
-                onChange={(e) => onChange({ threshold: Number(e.target.value) })}
-                aria-label="Talking sensitivity threshold"
-                className="w-full accent-ok"
-              />
-              <span className="w-10 shrink-0 text-right font-ui text-xs text-dim">{settings.threshold.toFixed(3)}</span>
-            </div>
-            <p className="mt-1 text-xs text-faint">Lower values trip the green talking ring more easily.</p>
-          </section>
+                <section>
+                  <h3 className={SECTION}>Microphone test</h3>
+                  <div className="grid gap-4 rounded-xl border border-line bg-ground p-4">
+                    <div className="flex items-center gap-4">
+                      <button
+                        onClick={() => setTesting((t) => !t)}
+                        className={"btn w-32 " + (testing ? "" : "btn-main")}
+                      >
+                        {testing ? "Stop test" : "Start test"}
+                      </button>
+                      {/* your level, with the talking threshold as a marker */}
+                      <div className="relative h-2 flex-1 rounded-full bg-line">
+                        <div
+                          className={
+                            "h-full rounded-full transition-[width] duration-100 " + (hot ? "bg-ok" : "bg-soft")
+                          }
+                          style={{ width: pct + "%" }}
+                        />
+                        <div
+                          className="absolute -inset-y-1.5 w-0.5 rounded-full bg-warn"
+                          style={{ left: markerPct + "%" }}
+                        />
+                      </div>
+                      <span className={"w-16 shrink-0 text-right font-ui text-xs " + (hot ? "text-ok" : "text-soft")}>
+                        {testing ? (hot ? "talking" : "quiet") : "off"}
+                      </span>
+                    </div>
+                    {testing && (
+                      <div className="flex items-center justify-between gap-4">
+                        <p className="truncate text-sm text-soft">{micLabel && `Using ${micLabel}`}</p>
+                        <button onClick={() => setMonitor((m) => !m)} aria-pressed={monitor} className="btn btn-sm">
+                          {monitor ? "Stop hearing yourself" : "Hear yourself"}
+                        </button>
+                      </div>
+                    )}
+                    {isBluetooth(micLabel) && (
+                      <p className="notice notice-warn">
+                        This is a Bluetooth microphone, so everything you hear on that headset sounds worse while it is
+                        on.
+                      </p>
+                    )}
+                    {err && (
+                      <p role="alert" className="notice">
+                        {err}
+                      </p>
+                    )}
+                    <label className="grid gap-2 border-t border-line pt-4">
+                      <span className="flex justify-between text-sm">
+                        <span className="text-ink">Talking sensitivity</span>
+                        <span className="font-ui text-xs text-soft">{settings.threshold.toFixed(3)}</span>
+                      </span>
+                      <input
+                        type="range"
+                        min="0.005"
+                        max="0.1"
+                        step="0.005"
+                        value={settings.threshold}
+                        onChange={(e) => onChange({ threshold: Number(e.target.value) })}
+                        className="w-full accent-ok"
+                      />
+                      <span className="text-sm text-soft">
+                        Further left, quieter sounds count as talking. It is the marker on the bar above.
+                      </span>
+                    </label>
+                  </div>
+                </section>
 
-          <section>
-            <div className={SECTION}>Sounds</div>
-            <Toggle
-              on={settings.welcomeSound}
-              label="Play welcome sound when the page loads"
-              onClick={() => onChange({ welcomeSound: !settings.welcomeSound })}
-            />
-            <p className="mt-1 text-xs text-faint">Takes effect the next time the page loads.</p>
-            <Toggle
-              on={settings.callSounds}
-              label="Play sounds when people join or leave your call"
-              onClick={() => onChange({ callSounds: !settings.callSounds })}
-            />
-          </section>
-
-          <PeersSection friends={friends} onAddFriend={onAddFriend} onRemoveFriend={onRemoveFriend} />
+                <section>
+                  <h3 className={SECTION}>Audio processing</h3>
+                  <Toggle
+                    on={settings.noiseSuppression}
+                    label="Noise suppression"
+                    hint="Removes fans, typing and other background noise."
+                    onClick={() => onChange({ noiseSuppression: !settings.noiseSuppression })}
+                  />
+                  <Toggle
+                    on={settings.echoCancellation}
+                    label="Echo cancellation"
+                    hint="Stops friends from hearing themselves. Not needed with headphones."
+                    onClick={() => onChange({ echoCancellation: !settings.echoCancellation })}
+                  />
+                  <Toggle
+                    on={settings.autoGainControl}
+                    label="Automatic volume"
+                    hint="Evens out how loud you sound."
+                    onClick={() => onChange({ autoGainControl: !settings.autoGainControl })}
+                  />
+                </section>
+              </>
+            )}
+          </div>
         </div>
-
-        <div className="border-t border-white/[0.08] px-4 py-2 text-xs text-faint">Esc or click outside to close.</div>
       </div>
-    </div>
+    </Modal>
   );
 }

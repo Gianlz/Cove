@@ -1,39 +1,99 @@
 @import "tailwindcss";
 
-/* ══ the cove spacing pattern ═══════════════════════════════════
-   grid      4px base. Every margin/padding/gap/position is on it.
-   scale     2, 4, 8, 12, 16, 20, 24, 32, 40, 48 px only
-             (tailwind 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12). No 6/10/14px.
-   radius    4 (sm), 8 (lg), 12 (xl), 16 (2xl), full. No 6px (md).
-   controls  fixed squares: 24 (h-6), 32 (h-8), 40 (h-10), 48 (h-12).
-             Buttons/inputs are h-8 or h-10, never content-height.
-   icons     12 (h-3), 16 (h-4), 20 (h-5). SVG only — never emojis.
-   type      12 (xs), 14 (sm), 16 (base), 18 (lg), 24 (2xl), 30 (3xl).
-             No arbitrary text-[..px] sizes.
-   audit     grep -rnE "(p|m|t|b|l|r|gap|w|h|inset|top|bottom|left|right)-(1\.5|2\.5|3\.5|7|9)\b" web/src
-             must return nothing.
+/* ══ the cove look ══════════════════════════════════════════════
+   theme     Medusa Obsidian Marble. Surfaces step up as they get closer to
+             you: side (frame, lists) → ground (conversation) → field (cards,
+             composer) → pop (dialogs, menus).
+   type      mono (font-ui) for chrome: names of places, labels, times,
+             buttons. System sans for anything a person wrote.
+             12 (xs), 14 (sm), 15 (body), 16 (base), 18 (lg), 24 (2xl).
+   colour    ok (green) is live: online, in a call, talking, progress.
+             bad is loss: errors, leaving, removing, unread counts.
+             The main button is light on dark. Never colour alone: every
+             state also has a word, an icon or a shape.
+   people    one quiet tint each (Avatar.jsx), for avatar and name.
+   grid      4px. Radius 8 (lg) rows and buttons, 12 (xl) cards, 16 (2xl)
+             dialogs and the composer.
+   controls  40px, 32px when small, list rows 36px (48px on phones). Call
+             window headers are h-8: useFloatingWindows.js depends on it.
+   motion    180–280ms, small lifts, off for reduced motion. Only things that
+             come and go move; Leave.jsx lets them animate out as well.
    ═══════════════════════════════════════════════════════════════ */
-
-/* ── Medusa Obsidian Marble tokens ─────────────────────────────
-   Surface ladder: deep (sidebar) → ink (chat) → card (elevated).
-   Mono for UI chrome, system sans for reading long messages. */
 @theme {
-  --color-ink: #17181a; /* app / chat background */
-  --color-pop: #1b1c1f; /* popovers, chips */
-  --color-card: #1e2023; /* elevated cards, composer, call panel */
-  --color-deep: #141517; /* sidebar, video letterbox, wells */
-  --color-line: #2a2c30; /* borders */
-  --color-txt: #e8e8e6; /* body text */
-  --color-bright: #f4f4f2; /* headings, emphasis */
-  --color-dim: #c8cacf; /* secondary text */
-  --color-mute: #7c7f86; /* muted text, placeholders */
-  --color-faint: #6e7177; /* faint decoration only (below AA for body text) */
-  --color-ok: #73a88b; /* success / connected */
-  --color-warn: #d49b4b; /* pending / warning */
-  --color-bad: #d96b6b; /* error / leave / muted mic */
+  --color-side: #121315;
+  --color-ground: #17181a;
+  --color-field: #1e2023;
+  --color-pop: #1b1c1f;
+  --color-line: #2a2c30;
+  --color-edge: #3a3d43; /* borders that must be seen: inputs, floating things */
+  --color-hover: rgba(232, 232, 230, 0.05);
+  --color-pick: rgba(232, 232, 230, 0.1);
+
+  --color-ink: #f4f4f2; /* headings, emphasis */
+  --color-text: #dededc; /* body text */
+  --color-soft: #9599a1; /* secondary text, still readable */
+
+  --color-ok: #7fba99;
+  --color-warn: #d9a55c;
+  --color-bad: #e07b7b;
 
   --font-ui: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --text-body: 15px;
+  --text-body--line-height: 1.5;
+
+  --shadow-float: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 48px rgba(0, 0, 0, 0.5);
+
+  --ease-snap: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-fade: fade 0.2s var(--ease-snap) both;
+  --animate-rise: rise 0.28s var(--ease-snap) both;
+  --animate-pop: pop 0.2s var(--ease-snap) both;
+  --animate-slide: slide 0.24s var(--ease-snap) backwards;
+  --animate-slide-back: slide-back 0.24s var(--ease-snap) backwards;
+  --animate-drop: drop 0.18s ease-in both;
+  --animate-breathe: breathe 2.2s ease-in-out infinite;
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+  }
+  @keyframes slide {
+    from {
+      opacity: 0;
+      transform: translateX(28px);
+    }
+  }
+  @keyframes slide-back {
+    from {
+      opacity: 0;
+      transform: translateX(-28px);
+    }
+  }
+  @keyframes drop {
+    to {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+  }
+  @keyframes breathe {
+    50% {
+      opacity: 0.4;
+    }
+  }
 }
 
 :root {
@@ -47,91 +107,308 @@ body,
   margin: 0;
 }
 
-body {
-  background: var(--color-ink);
-  color: var(--color-txt);
-  font-family: var(--font-body);
-  -webkit-font-smoothing: antialiased;
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(232, 232, 230, 0.16) transparent;
 }
 
 ::selection {
-  background: rgba(232, 232, 230, 0.25);
+  background: rgba(127, 186, 153, 0.35);
 }
 
-/* hairline scrollbars, Medusa-style */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(232, 232, 230, 0.18) transparent;
-}
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-*::-webkit-scrollbar-thumb {
-  background: rgba(232, 232, 230, 0.18);
-  border-radius: 4px;
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: rgba(232, 232, 230, 0.3);
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-/* keyboard focus ring for controls; text fields are excluded — they always
-   match :focus-visible (even on mouse click) and get their own border styling */
-:focus-visible:not(input):not(textarea):not(select) {
-  outline: 1.5px solid rgba(232, 232, 230, 0.3);
-  outline-offset: 1px;
-}
-
-/* ── motion: theme timings — 280ms snappy fades, small lifts ── */
-@keyframes msg-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
+@layer base {
+  * {
+    min-width: 0;
   }
-}
-@keyframes fade-in {
-  from {
-    opacity: 0;
+  body {
+    background: var(--color-side);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
+  button:not(:disabled),
+  select {
+    cursor: pointer;
   }
-}
-@keyframes pulse-soft {
-  50% {
-    opacity: 0.35;
+  /* Firefox draws a bright white track next to our green, so quiet it down */
+  input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--color-edge);
+  }
+  input[type="range"]::-moz-range-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--color-ok);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-ok);
+  }
+  ::placeholder {
+    color: var(--color-soft);
+    opacity: 1;
+  }
+  :focus-visible {
+    outline: 2px solid rgba(232, 232, 230, 0.7);
+    outline-offset: 2px;
   }
 }
 
-.msg-in {
-  animation: msg-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.fade-in {
-  animation: fade-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.pop-in {
-  animation: pop-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.pulse-soft {
-  animation: pulse-soft 2.2s ease-in-out infinite;
+@layer components {
+  /* each person's tint: a dark well and a light letter of the same hue */
+  .tint-0 {
+    --well: #3b2832;
+    --hue: #dda6be;
+  }
+  .tint-1 {
+    --well: #3a3023;
+    --hue: #dcba8b;
+  }
+  .tint-2 {
+    --well: #25362c;
+    --hue: #9bcbab;
+  }
+  .tint-3 {
+    --well: #20353b;
+    --hue: #92c7d5;
+  }
+  .tint-4 {
+    --well: #273047;
+    --hue: #a9bae6;
+  }
+  .tint-5 {
+    --well: #332a43;
+    --hue: #c5ade5;
+  }
+
+  .title {
+    font-family: var(--font-ui);
+    font-size: 24px;
+    line-height: 1.25;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--color-ink);
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+  .label {
+    font-family: var(--font-ui);
+    font-size: 12px;
+    line-height: 1.4;
+    font-weight: 600;
+    color: var(--color-soft);
+  }
+
+  .btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: rgba(232, 232, 230, 0.03);
+    color: var(--color-ink);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background 0.15s,
+      border-color 0.15s,
+      color 0.15s,
+      opacity 0.15s,
+      transform 0.15s;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--color-edge);
+    background: rgba(232, 232, 230, 0.08);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  .btn-sm {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .btn-main {
+    border-color: transparent;
+    background: var(--color-text);
+    color: #141517;
+    font-weight: 700;
+  }
+  .btn-main:hover:not(:disabled) {
+    border-color: transparent;
+    background: #ffffff;
+  }
+  .btn-ok {
+    border-color: transparent;
+    background: var(--color-ok);
+    color: #102017;
+    font-weight: 700;
+  }
+  .btn-ok:hover:not(:disabled) {
+    border-color: transparent;
+    background: #96cbad;
+  }
+  .btn-bad,
+  .btn-bad:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--color-bad);
+    color: #240f0f;
+    font-weight: 700;
+  }
+
+  .icon-btn {
+    display: flex;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    color: var(--color-soft);
+    transition:
+      background 0.15s,
+      color 0.15s,
+      transform 0.15s;
+  }
+  .icon-btn:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: rgba(232, 232, 230, 0.08);
+    color: var(--color-ink);
+  }
+  .icon-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+
+  .input {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--color-edge);
+    border-radius: 8px;
+    background: var(--color-side);
+    color: var(--color-ink);
+    font-size: 14px;
+    transition: border-color 0.15s;
+  }
+  .input:focus-visible {
+    outline: none;
+    border-color: rgba(232, 232, 230, 0.7);
+    box-shadow: 0 0 0 3px rgba(232, 232, 230, 0.1);
+  }
+
+  .kbd {
+    padding: 1px 6px;
+    border: 1px solid var(--color-line);
+    border-radius: 4px;
+    font-family: var(--font-ui);
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--color-soft);
+  }
+
+  /* something the person has to read: errors, warnings */
+  .notice {
+    padding: 10px 12px;
+    border: 1px solid rgba(224, 123, 123, 0.3);
+    border-radius: 8px;
+    background: rgba(224, 123, 123, 0.08);
+    color: #f0bcbc;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .notice-warn {
+    border-color: rgba(217, 165, 92, 0.3);
+    background: rgba(217, 165, 92, 0.08);
+    color: #ecd0a5;
+  }
+
+  .modal {
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 16px;
+    background: var(--color-pop);
+    color: var(--color-text);
+    box-shadow: var(--shadow-float);
+    animation: var(--animate-pop);
+  }
+  .modal::backdrop {
+    background: rgba(8, 9, 10, 0.65);
+    backdrop-filter: blur(6px);
+    animation: var(--animate-fade);
+  }
+  /* already closed, so the page behind works again; only the picture fades */
+  .modal[data-leaving] {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    pointer-events: none;
+    animation:
+      drop 0.18s ease-in both,
+      undim 0.18s ease-in both;
+  }
+  @keyframes undim {
+    from {
+      box-shadow: 0 0 0 200vmax rgba(8, 9, 10, 0.65);
+    }
+    to {
+      box-shadow: 0 0 0 200vmax transparent;
+    }
+  }
+
+  .fold {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    animation: unfold 0.22s var(--ease-snap);
+  }
+  .fold[data-leaving] {
+    animation: fold 0.18s ease-in both;
+  }
+  @keyframes unfold {
+    from {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+  @keyframes fold {
+    to {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .msg-in,
-  .fade-in,
-  .pop-in,
-  .pulse-soft {
-    animation: none;
+  [data-leaving] {
+    display: none !important;
   }
   *,
   *::before,
-  *::after {
+  *::after,
+  *::backdrop {
+    animation: none !important;
     transition-duration: 0.01ms !important;
   }
 }

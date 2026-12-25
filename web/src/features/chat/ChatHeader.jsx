@@ -1,35 +1,66 @@
-import { IconHash, IconPhone } from "../../components/icons";
+import Avatar, { PRESENCE } from "../../components/Avatar";
+import { IconArrowLeft, IconHash, IconPhone, IconUsers } from "../../components/icons";
 
-// Channel title, live call badge, and the Call / Join call button.
-export default function ChatHeader({ title, isDM, callMembers, callActive, connected, inOtherCall, onJoinCall }) {
+// Chat title, live call badge, the Call / Join call button, and the switch for
+// the member list.
+export default function ChatHeader({
+  title,
+  isDM,
+  peerID,
+  presence,
+  callMembers,
+  callActive,
+  connected,
+  inOtherCall,
+  membersOpen,
+  onToggleMembers,
+  onBack,
+  onJoinCall,
+}) {
+  const why = inOtherCall ? "Leave your current call first" : connected ? "" : "Waiting for the connection";
   return (
-    <header className="flex items-center gap-3 border-b border-white/[0.06] bg-ink/85 px-5 py-3 backdrop-blur">
-      <h2 className="flex min-w-0 items-center gap-2 truncate font-semibold text-bright">
-        {!isDM && <IconHash className="h-4 w-4 shrink-0 text-mute" />}
-        <span className="truncate">{title}</span>
-      </h2>
-      {callMembers > 0 && (
-        <span className="flex shrink-0 items-center gap-1 rounded-full border border-ok/25 bg-ok/10 px-2 py-0.5 font-ui text-xs text-ok">
-          <IconPhone className="h-3 w-3" />
-          {callMembers} in call
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line pl-5 pr-3 max-md:pl-2">
+      <button onClick={onBack} aria-label="Back to chats" className="icon-btn md:hidden">
+        <IconArrowLeft className="h-5 w-5" />
+      </button>
+      {isDM ? (
+        <Avatar id={peerID} name={title} />
+      ) : (
+        <IconHash className="-mr-1 h-4 w-4 shrink-0 text-soft max-md:hidden" />
+      )}
+      <h1 className="truncate font-semibold text-ink">{title}</h1>
+      {isDM && (
+        <span className={"shrink-0 text-sm max-md:hidden " + (presence === "online" ? "text-ok" : "text-soft")}>
+          {PRESENCE[presence].label}
         </span>
       )}
       <div className="flex-1" />
+      {callMembers > 0 && (
+        <span className="flex shrink-0 animate-fade items-center gap-2 font-ui text-xs text-ok">
+          <span className="h-1.5 w-1.5 animate-breathe rounded-full bg-ok" />
+          {callMembers} in call
+        </span>
+      )}
       {!callActive && (
         <button
           onClick={onJoinCall}
           disabled={!connected || inOtherCall}
-          className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-ok/30 px-4 font-ui text-sm text-ok transition hover:bg-ok/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-          title={
-            inOtherCall
-              ? "Leave your current call first"
-              : connected
-                ? "Start or join a call in this channel"
-                : "Connect first"
-          }
+          className={"btn btn-sm " + (callMembers ? "btn-ok" : "")}
+          title={why || undefined}
         >
-          <IconPhone className="h-4 w-4" />
-          {callMembers ? "Join call" : "Call"}
+          <IconPhone className="h-3.5 w-3.5" />
+          {callMembers ? "Join" : "Call"}
+        </button>
+      )}
+      {!isDM && (
+        <button
+          onClick={onToggleMembers}
+          aria-pressed={membersOpen}
+          title={membersOpen ? "Hide members" : "Show members"}
+          aria-label="Member list"
+          className={"icon-btn max-lg:hidden " + (membersOpen ? "text-ink" : "")}
+        >
+          <IconUsers className="h-4 w-4" />
         </button>
       )}
     </header>

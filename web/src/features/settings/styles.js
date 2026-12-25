@@ -1,2 +1,3 @@
 // Shared class names for the settings dialog.
-export const SECTION = "mb-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
+export const SECTION = "label mb-3";
+export const HINT = "mt-2 text-sm text-soft";

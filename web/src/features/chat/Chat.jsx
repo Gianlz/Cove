@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconArrowDown, IconImage, IconPaperclip } from "../../components/icons";
+import { IconArrowDown, IconImage, IconPaperclip, IconSend } from "../../components/icons";
+import { Fold } from "../../components/Leave";
 import { uploadForm } from "../../lib/api";
+import { toast } from "../../lib/toast";
+import { presenceOf } from "../../components/Avatar";
 import AttachmentTray from "./AttachmentTray";
 import { MAX_FILE, MAX_IMAGE, hasFiles, isImage, namedCopy } from "./attachments";
 import ChatHeader from "./ChatHeader";
@@ -24,7 +27,10 @@ export default function Chat({
   callActive,
   callMembers,
   inOtherCall,
+  membersOpen,
+  onToggleMembers,
   onSend,
+  onBack,
   onJoinCall,
   onOpenLightbox,
 }) {
@@ -85,10 +91,16 @@ export default function Chat({
         else files.push({ file: namedCopy(f), preview: isImage(f) ? URL.createObjectURL(f) : null });
       }
       if (skipped)
-        alert(`Skipped ${skipped} file${skipped > 1 ? "s" : ""} over the limit (25 MB for images, 2 GB otherwise)`);
+        toast(
+          `Skipped ${skipped} file${skipped > 1 ? "s" : ""}: images can be up to 25 MB, other files up to 2 GB`,
+          "error",
+        );
       if (!files.length) return;
       setUploadFailed(false);
       onDraftChange({ pending: [...(pending || []), ...files] });
+      // so Enter sends, instead of pressing the attach button again. Not on
+      // touch devices, where it would pop the keyboard up.
+      if (!window.matchMedia?.("(pointer: coarse)").matches) taRef.current?.focus({ preventScroll: true });
     },
     [pending, uploading, onDraftChange],
   );
@@ -151,7 +163,7 @@ export default function Chat({
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    if (!e.dataTransfer.files.length) alert("Can't attach folders — drop individual files");
+    if (!e.dataTransfer.files.length) toast("Folders can't be sent. Drop the files inside instead.", "error");
     else attachFiles(e.dataTransfer.files);
   }
 
@@ -186,7 +198,7 @@ export default function Chat({
       setUpload(null);
       setUploadFailed(true);
       onDraftChange({ pending: files.slice(sent), text: sent ? "" : text, uploading: false });
-      alert(e.message);
+      toast(e.message, "error");
       return;
     }
     setUpload(null);
@@ -229,20 +241,25 @@ export default function Chat({
       <ChatHeader
         title={title}
         isDM={channel.kind === "dm"}
+        peerID={channel.peer?.id}
+        presence={presenceOf(partner)}
         callMembers={callMembers}
         callActive={callActive}
         connected={connected}
         inOtherCall={inOtherCall}
+        membersOpen={membersOpen}
+        onToggleMembers={onToggleMembers}
+        onBack={onBack}
         onJoinCall={onJoinCall}
       />
 
       {unreadCount > 0 && (
         <button
           onClick={scrollToBottom}
-          className="fade-in flex w-full shrink-0 items-center justify-center gap-2 border-b border-white/[0.06] bg-pop/90 px-5 py-1 font-ui text-xs text-dim transition hover:bg-pop hover:text-bright"
+          className="btn btn-sm absolute left-1/2 top-16 z-10 -translate-x-1/2 animate-pop rounded-full! border-transparent! bg-bad! font-bold! text-[#240f0f]! shadow-float"
         >
           {unreadCount === 1 ? "1 new message" : `${unreadCount} new messages`}
-          <IconArrowDown className="h-3 w-3" />
+          <IconArrowDown className="h-3.5 w-3.5" />
         </button>
       )}
 
@@ -266,27 +283,36 @@ export default function Chat({
       />
 
       {/* fixed height: the composer never jumps when the indicator appears */}
-      <div aria-live="polite" className="h-5 shrink-0 truncate px-5 font-ui text-xs text-mute">
-        {connected ? typingLabel(typists) : "Messages will send when the connection returns"}
+      <div aria-live="polite" className="flex h-6 shrink-0 items-center gap-2 px-6 text-xs text-soft">
+        {connected && typists.length > 0 && (
+          <span className="h-1.5 w-1.5 shrink-0 animate-breathe rounded-full bg-ok" />
+        )}
+        {(!connected || typists.length > 0) && (
+          <span className="animate-fade truncate">
+            {connected ? typingLabel(typists) : "Your messages will send when the connection returns"}
+          </span>
+        )}
       </div>
 
-      <div className="px-5 pb-5">
-        {!!pending?.length && (
-          <AttachmentTray
-            pending={pending}
-            uploading={uploading}
-            upload={upload}
-            uploadFailed={uploadFailed}
-            onRemove={removeAttachment}
-          />
-        )}
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 transition-colors duration-200 focus-within:border-[rgba(232,232,230,0.2)]">
+      <div className="px-4 pb-4">
+        <Fold>
+          {!!pending?.length && (
+            <AttachmentTray
+              pending={pending}
+              uploading={uploading}
+              upload={upload}
+              uploadFailed={uploadFailed}
+              onRemove={removeAttachment}
+            />
+          )}
+        </Fold>
+        <div className="flex items-end gap-1 rounded-2xl border border-line bg-field p-2 transition-colors focus-within:border-edge">
           <button
             onClick={() => fileInput.current.click()}
             disabled={uploading}
             title="Attach image or file — or drop / paste"
             aria-label="Attach image or file"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
+            className="icon-btn"
           >
             <IconPaperclip className="h-5 w-5" />
           </button>
@@ -301,32 +327,27 @@ export default function Chat({
             onKeyDown={onKeyDown}
             placeholder={`Message ${channel.kind === "dm" ? title : "#" + title}`}
             aria-label="Message input"
-            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-txt leading-6 outline-none placeholder:text-mute"
+            className="max-h-40 min-w-0 flex-1 resize-none self-center bg-transparent px-1.5 py-1 text-body leading-6 text-ink outline-none"
           />
           <button
             onClick={send}
             disabled={uploading || (!text.trim() && !pending?.length)}
-            className="h-10 shrink-0 rounded-lg bg-txt px-4 font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label={uploadFailed ? "Retry" : "Send"}
+            title={uploading ? "Uploading…" : "Send (Enter). Shift + Enter for a new line"}
+            className="btn btn-main h-9! rounded-[10px]! px-3! disabled:bg-transparent disabled:text-soft"
           >
-            {uploading ? (
-              <span className="flex items-center gap-2">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-deep/30 border-t-deep" />
-                Uploading…
-              </span>
-            ) : uploadFailed ? (
-              "Retry"
-            ) : (
-              "Send"
-            )}
+            {uploading ? "Uploading…" : uploadFailed ? "Retry" : <IconSend className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
       {dragging && (
-        <div className="fade-in pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ok/60 bg-ink/85 backdrop-blur-sm">
-          <IconImage className="h-8 w-8 text-ok" />
-          <p className="font-ui text-sm font-semibold text-bright">Drop to attach</p>
-          <p className="font-ui text-xs text-mute">images up to 25 MB · files up to 2 GB</p>
+        <div className="pointer-events-none absolute inset-3 z-20 flex animate-fade flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ok/60 bg-ground/90 backdrop-blur-sm">
+          <IconImage className="mb-2 h-10 w-10 text-ok" />
+          <p className="font-ui text-lg font-bold text-ink">
+            Drop to send in {channel.kind === "dm" ? title : "#" + title}
+          </p>
+          <p className="text-sm text-soft">Images up to 25 MB, other files up to 2 GB</p>
         </div>
       )}
     </div>

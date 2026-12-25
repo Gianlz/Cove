@@ -1,38 +1,25 @@
-import { useEffect } from "react";
-import { IconDownload } from "../../components/icons";
+import { IconDownload, IconX } from "../../components/icons";
+import Modal from "../../components/Modal";
 
 export default function Lightbox({ url, name, onClose }) {
-  useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   // ?name= flips the server into Content-Disposition: attachment
   const downloadURL = `${url}${url.includes("?") ? "&" : "?"}name=${encodeURIComponent(name || "image")}`;
 
   return (
-    <div
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-deep/95 p-6 backdrop-blur-sm"
-      onClick={onClose}
-      role="dialog"
-      aria-label="Image preview"
-    >
-      <img
-        src={url}
-        alt=""
-        className="pop-in max-h-full max-w-full rounded-xl object-contain shadow-[0_18px_40px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
-      />
-      <a
-        href={downloadURL}
-        download={name || "image"}
-        onClick={(e) => e.stopPropagation()}
-        title="Download image"
-        aria-label="Download image"
-        className="pop-in absolute right-6 top-6 flex h-10 w-10 items-center justify-center rounded-full bg-card/90 text-dim ring-1 ring-white/10 transition hover:bg-pop hover:text-bright"
-      >
-        <IconDownload className="h-5 w-5" />
-      </a>
-    </div>
+    <Modal label="Image preview" onClose={onClose} className="max-h-[92vh] max-w-[92vw]">
+      <div className="flex max-h-[92vh] flex-col">
+        <div className="flex h-14 shrink-0 items-center gap-2 pl-5 pr-3">
+          <span className="flex-1 truncate text-sm text-ink">{name}</span>
+          <a href={downloadURL} download={name || "image"} className="btn btn-sm">
+            <IconDownload className="h-3.5 w-3.5" />
+            Download
+          </a>
+          <button data-autofocus onClick={onClose} aria-label="Close" className="icon-btn">
+            <IconX className="h-4 w-4" />
+          </button>
+        </div>
+        <img src={url} alt={name || ""} className="min-h-0 max-w-full object-contain" />
+      </div>
+    </Modal>
   );
 }

@@ -11,7 +11,7 @@ export default function LinkedText({ text }) {
         href={part.href}
         target="_blank"
         rel="noopener noreferrer"
-        className="rounded-sm text-ok underline decoration-ok/40 underline-offset-2 outline-none transition-colors wrap-anywhere hover:decoration-ok focus-visible:ring-1 focus-visible:ring-ok/60"
+        className="rounded-sm text-ok underline decoration-ok/40 underline-offset-3 transition-colors wrap-anywhere hover:decoration-ok"
       >
         {part.text}
       </a>

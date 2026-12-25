@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, getContact } from "../../lib/api";
-import { IconPlus, IconX } from "../../components/icons";
+import Avatar, { presenceOf } from "../../components/Avatar";
+import { Screen } from "../../components/screens";
 
 // First-run flow, two steps: pick a username (stored locally on this node),
 // then link friends by exchanging contact codes. No accounts, no invites:
@@ -14,9 +15,6 @@ export default function Onboarding({ onDone }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  const input =
-    "w-full rounded-lg border border-line bg-pop px-3 py-2 text-txt outline-none transition-colors duration-200 placeholder:text-mute focus:border-[rgba(232,232,230,0.35)]";
 
   async function submitName(e) {
     e.preventDefault();
@@ -69,127 +67,102 @@ export default function Onboarding({ onDone }) {
     }
   }
 
+  const alertBox = error && (
+    <p className="notice w-full" role="alert">
+      {error}
+    </p>
+  );
+
+  if (step === "name") {
+    return (
+      <Screen step={1}>
+        <h1 className="title">Pick a username</h1>
+        <p>Your friends see this name. There is no account, it is saved on this computer.</p>
+        <form onSubmit={submitName} className="grid w-full justify-items-start gap-4">
+          <input
+            className="input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="2 to 20 characters"
+            aria-label="Username"
+            autoComplete="off"
+            autoFocus
+            required
+            minLength={2}
+            maxLength={20}
+          />
+          {alertBox}
+          <button type="submit" disabled={busy || name.trim().length < 2} className="btn btn-main">
+            {busy ? "Saving…" : "Continue"}
+          </button>
+        </form>
+      </Screen>
+    );
+  }
+
   return (
-    <div
-      className="flex h-full items-center justify-center p-6"
-      style={{
-        background: "radial-gradient(60% 50% at 50% 10%, rgba(232,232,230,0.05), transparent), #17181a",
-      }}
-    >
-      <div className="fade-in w-full max-w-sm rounded-xl border border-white/[0.08] bg-card p-8 shadow-[0_18px_40px_rgba(0,0,0,0.4)]">
-        <h1 className="text-center font-ui text-2xl font-bold tracking-tight text-bright">
-          cove<span className="text-ok">.</span>
-        </h1>
+    <Screen step={2}>
+      <h1 className="title">Add your friends</h1>
+      <p>
+        Send your code to a friend. When they paste it, they join you and get all your friends. To join someone, paste
+        their code here. Both of you need IPv6.
+      </p>
 
-        {step === "name" ? (
-          <form onSubmit={submitName}>
-            <p className="mb-6 mt-2 text-center text-sm text-mute">Pick a username. It stays on this node.</p>
-            <input
-              className={input}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="username"
-              aria-label="Username"
-              autoFocus
-              required
-              minLength={2}
-              maxLength={20}
-            />
-            {error && (
-              <div
-                className="mb-4 mt-4 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-sm text-bad"
-                role="alert"
-              >
-                {error}
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={busy || name.trim().length < 2}
-              className="mt-4 flex h-10 w-full items-center justify-center rounded-lg bg-txt font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy ? "…" : "Continue"}
-            </button>
-          </form>
-        ) : (
-          <div>
-            <p className="mb-4 mt-2 text-center text-sm text-mute">
-              Send your code to a friend: when they paste it they join you and get all your friends, nothing to add on
-              your side. To join someone, paste their code here. (IPv6 required.)
-            </p>
-
-            <label className="mb-1 block font-ui text-xs text-faint">Your invite code</label>
-            <div className="mb-4 flex items-center gap-2">
-              <input
-                className={input + " min-w-0 flex-1 font-ui text-xs"}
-                value={contact}
-                readOnly
-                aria-label="Your invite code"
-                onFocus={(e) => e.target.select()}
-              />
-              <button
-                onClick={copyContact}
-                disabled={!contact}
-                className="h-10 shrink-0 rounded-lg border border-line px-3 font-ui text-xs text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {copied ? "Copied" : "Copy"}
-              </button>
-            </div>
-
-            <div className="mb-4 flex max-h-48 flex-col gap-1 overflow-y-auto">
-              {friends.length === 0 && <p className="py-2 text-center text-sm text-faint">No friends yet.</p>}
-              {friends.map((f) => (
-                <div key={f.id} className="flex items-center gap-2 rounded-lg px-2 py-1">
-                  <span className={"h-2 w-2 shrink-0 rounded-full " + (f.online ? "bg-ok" : "bg-line")} />
-                  <span className="truncate text-sm text-txt">{f.name}</span>
-                  <div className="flex-1" />
-                  <button
-                    onClick={() => remove(f.id)}
-                    title={`Remove ${f.name}`}
-                    aria-label={`Remove ${f.name}`}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-mute transition hover:text-bad"
-                  >
-                    <IconX className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <form onSubmit={addFriend} className="mb-4 flex items-center gap-2">
-              <input
-                className={input + " min-w-0 flex-1"}
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="Paste a friend's invite code to join"
-                aria-label="Friend's contact code"
-                autoFocus
-              />
-              <button
-                type="submit"
-                disabled={busy || !code.trim()}
-                title="Add friend"
-                aria-label="Add friend"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-mute transition hover:bg-white/[0.06] hover:text-bright disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <IconPlus className="h-4 w-4" />
-              </button>
-            </form>
-
-            {error && (
-              <div className="mb-4 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-sm text-bad" role="alert">
-                {error}
-              </div>
-            )}
-
-            <button
-              onClick={onDone}
-              className="flex h-10 w-full items-center justify-center rounded-lg bg-txt font-ui text-sm font-semibold text-deep transition hover:bg-bright active:scale-[0.98]"
-            >
-              Enter cove
-            </button>
-          </div>
-        )}
+      <div className="w-full">
+        <label htmlFor="own-code" className="label">
+          Your invite code
+        </label>
+        <div className="mt-1 flex gap-2">
+          <input id="own-code" className="input" value={contact} readOnly onFocus={(e) => e.target.select()} />
+          <button onClick={copyContact} disabled={!contact} className="btn">
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
       </div>
-    </div>
+
+      <form onSubmit={addFriend} className="w-full">
+        <label htmlFor="friend-code" className="label">
+          A friend's invite code
+        </label>
+        <div className="mt-1 flex gap-2">
+          <input
+            id="friend-code"
+            className="input"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            autoComplete="off"
+            autoFocus
+          />
+          <button type="submit" disabled={busy || !code.trim()} className="btn">
+            Add
+          </button>
+        </div>
+      </form>
+
+      {alertBox}
+
+      {friends.length > 0 && (
+        <ul className="grid max-h-48 w-full gap-1 overflow-y-auto">
+          {friends.map((f) => (
+            <li
+              key={f.id}
+              className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-field pl-3 text-sm"
+            >
+              <Avatar id={f.id} name={f.name} presence={presenceOf(f)} />
+              <span className="truncate">{f.name}</span>
+              <span className="text-sm text-soft">{f.online ? "online" : "offline"}</span>
+              <button onClick={() => remove(f.id)} aria-label={`Remove ${f.name}`} className="btn btn-sm ml-auto mr-2">
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <button onClick={onDone} className="btn btn-main">
+        Enter Cove
+      </button>
+      {friends.length === 0 && <p className="text-sm text-soft">You can add friends later in Settings.</p>}
+    </Screen>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import { micConstraints } from "../../lib/audio";
+import { openMic } from "../../lib/audio";
 import CallDock from "./CallDock";
 import ParticipantTile from "./ParticipantTile";
 import useCallAudio from "./useCallAudio";
@@ -164,8 +164,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
       setErr("Microphone access requires localhost or HTTPS");
       setMicSettled(true);
     } else {
-      devices
-        .getUserMedia({ audio: micConstraints(settings) })
+      openMic(settings)
         .then((stream) => {
           if (!mounted.current) {
             stream.getTracks().forEach((t) => t.stop());
@@ -358,6 +357,7 @@ export default function CallPanel({ panelRef, me, channel, peers, settings, send
         key={key}
         g={g}
         isMe={isMe}
+        id={isMe ? me.id : p.id}
         name={isMe ? me.name : p.name}
         ready={ready}
         micOn={micOn}

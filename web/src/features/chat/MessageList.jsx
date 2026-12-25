@@ -1,6 +1,44 @@
-import { IconArrowDown, IconHash, IconMessageSquare } from "../../components/icons";
+import Avatar from "../../components/Avatar";
+import { IconArrowDown, IconHash } from "../../components/icons";
 import { dayKey, dayLabel } from "./format";
 import Message from "./Message";
+
+// The top of a chat's history: who or what it is, like a cover page.
+function Beginning({ channel, title }) {
+  const dm = channel.kind === "dm";
+  return (
+    <div className="animate-rise px-5 pb-3 pt-12">
+      {dm ? (
+        <Avatar id={channel.peer?.id} name={title} size="xl" />
+      ) : (
+        <span className="flex h-18 w-18 items-center justify-center rounded-2xl border border-line bg-field text-ok">
+          <IconHash className="h-8 w-8" />
+        </span>
+      )}
+      <h2 className="title mt-5">{title}</h2>
+      <p className="mt-1.5 text-body text-soft">
+        {dm
+          ? `The start of your messages with ${title}. They stay between your two computers.`
+          : "The start of this channel. Say hello, or drop a file anywhere here."}
+      </p>
+    </div>
+  );
+}
+
+// Stands in for messages while the first page loads.
+const Loading = () => (
+  <div role="status" aria-label="Loading messages" className="grid animate-breathe gap-6 px-5 py-4">
+    {[60, 35, 75, 45].map((width) => (
+      <div key={width} className="flex gap-4">
+        <div className="h-10 w-10 shrink-0 rounded-full bg-field" />
+        <div className="grid flex-1 content-start gap-2 pt-1">
+          <div className="h-3 w-24 rounded bg-field" />
+          <div className="h-3 rounded bg-field" style={{ width: width + "%" }} />
+        </div>
+      </div>
+    ))}
+  </div>
+);
 
 // Scrollable message history: load-older control, empty state, day
 // separators, grouped messages, and the scroll-to-latest button.
@@ -20,37 +58,26 @@ export default function MessageList({
 }) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4" onScroll={onScroll}>
-        {(history?.more || history?.error) && (
-          <div className="text-center">
-            {history.error && (
-              <p role="alert" className="text-xs text-bad">
-                {history.error}
-              </p>
-            )}
-            <button
-              disabled={history.loading}
-              className="rounded-lg px-3 py-1 text-xs text-mute hover:bg-pop hover:text-bright disabled:opacity-50"
-              onClick={onLoadOlder}
-            >
-              {history.loading ? "Loading…" : history.error ? "Retry history" : "Load older messages"}
-            </button>
-          </div>
-        )}
-        {messages.length === 0 ? (
-          <div className="fade-in flex min-h-[60%] flex-col items-center justify-center gap-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-card text-dim">
-              {channel.kind === "dm" ? <IconMessageSquare className="h-5 w-5" /> : <IconHash className="h-5 w-5" />}
+      <div ref={scrollRef} className="flex-1 animate-fade overflow-y-auto" onScroll={onScroll}>
+        {/* short chats sit at the bottom, next to where you type */}
+        <div className="flex min-h-full flex-col justify-end pb-3">
+          {(history?.more || history?.error) && (
+            <div className="p-4 text-center">
+              {history.error && (
+                <p role="alert" className="notice mb-3">
+                  {history.error}
+                </p>
+              )}
+              <button disabled={history.loading} className="btn btn-sm" onClick={onLoadOlder}>
+                {history.loading ? "Loading…" : history.error ? "Retry history" : "Load older messages"}
+              </button>
             </div>
-            <p className="text-sm text-mute">
-              {channel.kind === "dm"
-                ? `This is the beginning of your direct message with ${title}.`
-                : `This is the start of #${title}.`}
-            </p>
-            <p className="text-sm text-faint">Say hi — or drop an image here.</p>
-          </div>
-        ) : (
-          messages.map((m, i) => {
+          )}
+          {history?.loading && messages.length === 0 && <Loading />}
+          {history && !history.more && !history.loading && !history.error && (
+            <Beginning channel={channel} title={title} />
+          )}
+          {messages.map((m, i) => {
             const prev = messages[i - 1];
             const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
             const grouped =
@@ -62,34 +89,26 @@ export default function MessageList({
             return (
               <div key={m.id}>
                 {newDay && (
-                  <div className="my-5 flex items-center gap-3" role="separator">
-                    <div className="h-px flex-1 bg-white/[0.08]" />
-                    <span className="font-ui text-xs font-semibold uppercase tracking-widest text-mute">
-                      {dayLabel(m.created_at)}
-                    </span>
-                    <div className="h-px flex-1 bg-white/[0.08]" />
+                  <div className="mx-5 mb-1 mt-6 flex items-center gap-4" role="separator">
+                    <div className="h-px flex-1 bg-line" />
+                    <span className="label">{dayLabel(m.created_at)}</span>
+                    <div className="h-px flex-1 bg-line" />
                   </div>
                 )}
-                <Message
-                  msg={m}
-                  isOwn={m.sender_id === userID}
-                  grouped={grouped}
-                  onOpenLightbox={onOpenLightbox}
-                />
+                <Message msg={m} isOwn={m.sender_id === userID} grouped={grouped} onOpenLightbox={onOpenLightbox} />
               </div>
             );
-          })
-        )}
+          })}
+        </div>
       </div>
 
       {showScrollDown && (
         <button
           onClick={onScrollToBottom}
-          aria-label="Scroll to latest message"
-          title="Scroll to latest"
-          className="pop-in absolute bottom-4 right-5 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-line bg-card/95 text-dim shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md transition hover:bg-pop hover:text-bright active:scale-[0.97]"
+          className="btn btn-sm absolute bottom-2 left-1/2 z-10 -translate-x-1/2 animate-fade rounded-full! border-edge! bg-field! shadow-float"
         >
-          <IconArrowDown className="h-4 w-4" />
+          Go to latest
+          <IconArrowDown className="h-3.5 w-3.5" />
         </button>
       )}
     </div>

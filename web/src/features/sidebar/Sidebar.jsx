@@ -1,21 +1,12 @@
-import { IconHash, IconPlus, IconSettings } from "../../components/icons";
+import Avatar, { presenceOf } from "../../components/Avatar";
+import { IconHash, IconPhone, IconPlus, IconSearch, IconSettings } from "../../components/icons";
+import { Fold } from "../../components/Leave";
+import { Wordmark } from "../../components/screens";
 
-const SECTION = "px-2 font-ui text-xs font-semibold uppercase tracking-widest text-mute";
+const ROW =
+  "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left text-sm transition-colors max-md:min-h-12 ";
 
-const STATUS = {
-  online: { cls: "bg-ok", label: "online — in cove" },
-  relink: { cls: "bg-warn", label: "re-link needed: exchange contact codes again" },
-  offline: { cls: "bg-mute", label: "offline" },
-};
-
-// Discord-style presence: a dot cut into the avatar's bottom-right corner.
-// ring-deep punches it out of the avatar so it reads as an overlay.
-const StatusBadge = ({ friend }) => {
-  const s = !friend ? STATUS.offline : friend.online ? STATUS.online : friend.needs_relink ? STATUS.relink : STATUS.offline;
-  return (
-    <span title={s.label} className={"absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-deep " + s.cls} />
-  );
-};
+export const PALETTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 
 export default function Sidebar({
   me,
@@ -24,9 +15,12 @@ export default function Sidebar({
   active,
   connected,
   unread = {},
+  rosters,
+  callChannel,
   onSelect,
   onCreateChannel,
   onOpenDM,
+  onOpenPalette,
   onOpenSettings,
 }) {
   const textChannels = channels.filter((c) => c.kind === "text");
@@ -35,106 +29,114 @@ export default function Sidebar({
   const others = friends.filter((f) => !dmPartnerIds.has(f.id));
 
   const row = (ch) => {
-    const friend = ch.kind === "dm" ? friends.find((f) => f.id === ch.peer?.id) : null;
-    const name = ch.kind === "dm" ? friend?.name || ch.peer?.name || ch.name || "dm" : ch.name;
+    const dm = ch.kind === "dm";
+    const friend = dm ? friends.find((f) => f.id === ch.peer?.id) : null;
+    const name = dm ? friend?.name || ch.peer?.name || ch.name || "dm" : ch.name;
     const count = unread[ch.id] || 0;
+    const current = active?.id === ch.id;
+    const inCall = [...(callChannel === ch.id ? [me] : []), ...(rosters[ch.id] || [])];
     return (
-      <button
-        key={ch.id}
-        onClick={() => onSelect(ch)}
-        aria-current={active?.id === ch.id ? "true" : undefined}
-        className={
-          "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors duration-150 " +
-          (active?.id === ch.id
-            ? "bg-[rgba(232,232,230,0.12)] text-bright"
-            : (count ? "font-semibold text-bright" : "text-mute") + " hover:bg-white/[0.06] hover:text-dim")
-        }
-      >
-        {ch.kind === "dm" ? (
-          <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
-            {name[0].toUpperCase()}
-            <StatusBadge friend={friend} />
-          </span>
-        ) : (
-          <IconHash className="h-4 w-4 shrink-0 text-faint" />
-        )}
-        <span className="truncate">{name}</span>
-        {count > 0 && (
-          <span className="ml-auto shrink-0 rounded-full bg-bad px-1.5 font-ui text-[11px] font-bold leading-5 text-deep">
-            <span aria-hidden="true">+{count}</span>
-            <span className="sr-only">{count} unread</span>
-          </span>
-        )}
-      </button>
+      <div key={ch.id}>
+        <button
+          onClick={() => onSelect(ch)}
+          aria-current={current ? "true" : undefined}
+          className={
+            ROW +
+            (current
+              ? "bg-pick text-ink"
+              : "hover:bg-hover hover:text-ink " + (count ? "font-semibold text-ink" : "text-soft"))
+          }
+        >
+          {dm ? (
+            <Avatar id={ch.peer?.id} name={name} presence={presenceOf(friend)} />
+          ) : (
+            <IconHash className="mx-0.5 h-4 w-4 shrink-0 text-soft" />
+          )}
+          <span className="flex-1 truncate">{name}</span>
+          {inCall.length > 0 && <IconPhone className="h-3.5 w-3.5 shrink-0 text-ok" />}
+          {count > 0 && (
+            <span
+              key={count}
+              className="min-w-5 shrink-0 animate-pop rounded-full bg-bad px-1.5 text-center font-ui text-xs font-bold leading-5 text-[#240f0f]"
+            >
+              {count}
+              <span className="sr-only"> unread</span>
+            </span>
+          )}
+        </button>
+        {/* who is in this chat's call */}
+        <Fold>
+          {inCall.length > 0 && (
+            <ul aria-label={`In the call in ${name}`} className="ml-4 grid border-l border-line py-1 pl-4">
+              {inCall.map((p) => (
+                <li key={p.id} className="flex h-7 animate-rise items-center gap-2 text-sm text-soft">
+                  <Avatar id={p.id} name={p.name} size="sm" />
+                  <span className="truncate">{p.name}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Fold>
+      </div>
     );
   };
 
   return (
-    <nav className="flex w-60 shrink-0 flex-col border-r border-white/[0.06] bg-deep">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-        <span className="font-ui text-base font-bold tracking-tight text-bright">
-          cove<span className="text-ok">.</span>
-        </span>
-        <span
-          title={connected ? "connected" : "disconnected — reconnecting…"}
-          className={"h-2 w-2 rounded-full " + (connected ? "pulse-soft bg-ok" : "bg-bad")}
-        />
+    <nav
+      aria-label="Chats"
+      className={
+        "flex w-60 shrink-0 flex-col max-md:w-full max-md:animate-slide-back " + (active ? "max-md:hidden" : "")
+      }
+    >
+      <div className="flex h-16 shrink-0 items-center justify-between px-4">
+        <Wordmark />
+        <button onClick={onCreateChannel} title="Create channel" aria-label="Create channel" className="icon-btn -mr-2">
+          <IconPlus className="h-4 w-4" />
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-4">
-        <div className="mb-2 flex items-center justify-between pr-2">
-          <span className={SECTION}>Channels</span>
-          <button
-            onClick={onCreateChannel}
-            title="Create channel"
-            aria-label="Create channel"
-            className="flex h-6 w-6 items-center justify-center rounded text-mute transition hover:bg-white/[0.08] hover:text-bright"
-          >
-            <IconPlus className="h-4 w-4" />
+      <div className="px-2 pb-2">
+        <button
+          onClick={onOpenPalette}
+          className="flex h-9 w-full items-center gap-2 rounded-lg border border-line bg-ground px-2.5 text-sm text-soft transition-colors hover:border-edge hover:text-ink"
+        >
+          <IconSearch className="h-4 w-4 shrink-0" />
+          <span className="flex-1 text-left">Jump to…</span>
+          <span className="kbd max-md:hidden">{PALETTE_KEY}</span>
+        </button>
+      </div>
+
+      {/* the call panel sits over the end of this list, so leave room for it */}
+      <div className={"flex-1 overflow-y-auto px-2 pt-3 " + (callChannel ? "pb-40" : "pb-4")}>
+        <h2 className="label mb-1 px-2">Channels</h2>
+        <div className="grid gap-0.5">{textChannels.map(row)}</div>
+
+        {dms.length + others.length > 0 && <h2 className="label mb-1 mt-6 px-2">Direct messages</h2>}
+        <div className="grid gap-0.5">
+          {dms.map(row)}
+          {/* friends you haven't written to yet: opening one starts the chat */}
+          {others.map((f) => (
+            <button key={f.id} onClick={() => onOpenDM(f)} className={ROW + "text-soft hover:bg-hover hover:text-ink"}>
+              <Avatar id={f.id} name={f.name} presence={presenceOf(f)} />
+              <span className="truncate">{f.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="p-2">
+        <div className="flex h-14 items-center gap-3 rounded-xl border border-line bg-ground pl-3 pr-2">
+          <Avatar id={me.id} name={me.name} presence={connected ? "online" : "offline"} />
+          <div className="flex-1 leading-tight">
+            <div className="truncate text-sm font-medium text-ink">{me.name}</div>
+            <div role="status" className={"mt-0.5 truncate text-xs " + (connected ? "text-soft" : "text-warn")}>
+              {connected ? "Online" : "Reconnecting…"}
+            </div>
+          </div>
+          <button onClick={onOpenSettings} title="Settings" aria-label="Settings" className="icon-btn group">
+            <IconSettings className="h-4 w-4 transition-transform duration-300 ease-snap group-hover:rotate-45" />
           </button>
         </div>
-        <div className="flex flex-col gap-0.5">{textChannels.map(row)}</div>
-
-        <div className={SECTION + " mb-2 mt-6"}>Direct messages</div>
-        <div className="flex flex-col gap-0.5">{dms.map(row)}</div>
-
-        {others.length > 0 && (
-          <>
-            <div className={SECTION + " mb-2 mt-6"}>Start a DM</div>
-            <div className="flex flex-col gap-0.5">
-              {others.map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => onOpenDM(f)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-mute transition-colors duration-150 hover:bg-white/[0.06] hover:text-dim"
-                >
-                  <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-line font-ui text-xs font-bold text-dim">
-                    {f.name[0].toUpperCase()}
-                    <StatusBadge friend={f} />
-                  </span>
-                  <span className="truncate">{f.name}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] bg-pop px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-line font-ui text-sm font-bold text-dim">
-            {me.name[0].toUpperCase()}
-          </span>
-          <span className="truncate text-sm font-medium text-txt">{me.name}</span>
-        </div>
-        <button
-          onClick={onOpenSettings}
-          title="Settings"
-          aria-label="Settings"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.08] hover:text-bright"
-        >
-          <IconSettings className="h-4 w-4" />
-        </button>
       </div>
     </nav>
   );

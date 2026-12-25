@@ -1,12 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { level, micConstraints } from "../../lib/audio";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { level, openMic } from "../../lib/audio";
 
-// Microphone test for the settings dialog: acquires the chosen mic, lists
-// devices, runs a live level meter, and optionally loops the mic back.
+const byKind = (devs, kind, fallback) =>
+  devs
+    .filter((d) => d.kind === kind && d.deviceId)
+    .map(({ deviceId, label }) => ({ deviceId, label: label || fallback }));
+
+// Device lists and microphone test for the settings dialog. The mic is only
+// open while `testing`: opening it makes a Bluetooth headset sound worse, so
+// just looking at the settings must not do it.
 export default function useAudioTest(settings) {
   const [mics, setMics] = useState([]);
   const [cams, setCams] = useState([]);
   const [spks, setSpks] = useState([]);
+  const [testing, setTesting] = useState(false);
+  const [micLabel, setMicLabel] = useState(""); // the mic being tested
   const [monitor, setMonitor] = useState(false);
   const [meterLevel, setMeterLevel] = useState(0);
   const [err, setErr] = useState("");
@@ -14,9 +22,27 @@ export default function useAudioTest(settings) {
   const monitorRef = useRef(monitor);
   monitorRef.current = monitor;
 
+  // Listing devices doesn't open any. Names stay hidden until the browser has
+  // allowed the microphone, so a list without names never replaces one with.
+  const listDevices = useCallback(async () => {
+    const devs = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []);
+    if (!devs?.some((d) => d.label)) return;
+    setMics(byKind(devs, "audioinput", "Microphone"));
+    setCams(byKind(devs, "videoinput", "Camera"));
+    setSpks(byKind(devs, "audiooutput", "Speaker"));
+  }, []);
+
+  useEffect(() => {
+    listDevices();
+    const devices = navigator.mediaDevices;
+    devices?.addEventListener?.("devicechange", listDevices);
+    return () => devices?.removeEventListener?.("devicechange", listDevices);
+  }, [listDevices]);
+
   // (re)acquire the test mic whenever the device or processing changes; the
   // AudioContext survives re-acquisition, only the stream/graph does not
   useEffect(() => {
+    if (!testing) return;
     let dead = false;
     setErr("");
     const devices = navigator.mediaDevices;
@@ -24,13 +50,13 @@ export default function useAudioTest(settings) {
       setErr("Microphone access requires localhost or HTTPS");
       return;
     }
-    devices
-      .getUserMedia({ audio: micConstraints(settings) })
-      .then(async (stream) => {
+    openMic(settings)
+      .then((stream) => {
         if (dead) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        setMicLabel(stream.getAudioTracks()[0]?.label || "");
         test.current?.src.disconnect();
         const ctx = test.current?.ctx || new AudioContext();
         ctx.resume().catch(() => {});
@@ -45,36 +71,29 @@ export default function useAudioTest(settings) {
         an.connect(gain);
         gain.connect(ctx.destination);
         test.current = { stream, ctx, src, gain, an, buf: new Uint8Array(an.fftSize) };
-        // labels only appear once permission is granted
-        const devs = await devices.enumerateDevices();
-        if (dead) return;
-        setMics(
-          devs
-            .filter((d) => d.kind === "audioinput")
-            .map(({ deviceId, label }) => ({ deviceId, label: label || "Microphone" })),
-        );
-        setCams(
-          devs
-            .filter((d) => d.kind === "videoinput")
-            .map(({ deviceId, label }) => ({ deviceId, label: label || "Camera" })),
-        );
-        setSpks(
-          devs
-            .filter((d) => d.kind === "audiooutput")
-            .map(({ deviceId, label }) => ({ deviceId, label: label || "Speaker" })),
-        );
+        listDevices(); // names are visible now
       })
       .catch((e) => {
-        if (!dead) setErr("Microphone unavailable: " + e.message);
+        if (dead) return;
+        setErr("Microphone unavailable: " + e.message);
+        setTesting(false);
       });
     return () => {
       dead = true;
+      setMicLabel("");
       test.current?.stream.getTracks().forEach((t) => t.stop());
       test.current?.src.disconnect();
       test.current?.gain.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.micId, settings.noiseSuppression, settings.echoCancellation, settings.autoGainControl]);
+  }, [
+    testing,
+    settings.micId,
+    settings.avoidBluetoothMic,
+    settings.noiseSuppression,
+    settings.echoCancellation,
+    settings.autoGainControl,
+  ]);
 
   // full teardown when the modal closes
   useEffect(
@@ -90,9 +109,13 @@ export default function useAudioTest(settings) {
 
   // live meter, same cadence as the call panel's talking detector
   useEffect(() => {
+    if (!testing) return;
     const id = setInterval(() => setMeterLevel(test.current ? level(test.current) : 0), 120);
-    return () => clearInterval(id);
-  }, []);
+    return () => {
+      clearInterval(id);
+      setMeterLevel(0);
+    };
+  }, [testing]);
 
   // the toggle only flips state; the graph's gain was set once at acquisition,
   // so push the new monitor value into the live gain node
@@ -106,5 +129,5 @@ export default function useAudioTest(settings) {
     if (ctx?.setSinkId) ctx.setSinkId(settings.speakerId).catch(() => {});
   }, [settings.speakerId]);
 
-  return { mics, cams, spks, monitor, setMonitor, meterLevel, err };
+  return { mics, cams, spks, testing, setTesting, micLabel, monitor, setMonitor, meterLevel, err };
 }
