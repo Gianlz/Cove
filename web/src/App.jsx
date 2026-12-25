@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, getKey, clearKey } from "./lib/api";
 import KeyGate from "./features/onboarding/KeyGate";
 import Onboarding from "./features/onboarding/Onboarding";
-import Sidebar from "./features/sidebar/Sidebar";
+import Sidebar, { PALETTE_KEY } from "./features/sidebar/Sidebar";
 import Chat from "./features/chat/Chat";
 import CallPanel from "./features/call/CallPanel";
 import Lightbox from "./features/chat/Lightbox";
 import Settings from "./features/settings/Settings";
+import MemberList from "./features/members/MemberList";
+import CommandPalette from "./features/palette/CommandPalette";
+import CreateChannel from "./features/sidebar/CreateChannel";
+import InviteDialog from "./features/invite/InviteDialog";
 import useMessages from "./state/useMessages";
 import useTyping from "./state/useTyping";
 import useMessageNotifications from "./state/useMessageNotifications";
 import { mergeMessages, upsert } from "./lib/collections";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { playCallSound } from "./lib/callSounds";
-import { IconMessageSquare } from "./components/icons";
+import Avatar, { presenceOf } from "./components/Avatar";
+import { IconHash, IconPhone, IconPhoneOff, IconPlus, IconSettings, IconUserPlus, IconUsers } from "./components/icons";
+import Leave, { Fold } from "./components/Leave";
+import Toasts from "./components/Toasts";
+import { toast } from "./lib/toast";
 import { BootErrorScreen, SplashScreen } from "./components/screens";
 
 const EMPTY_LIST = [];
@@ -31,14 +39,13 @@ export default function App() {
   const [friends, setFriends] = useState([]);
   const [activeID, setActiveID] = useState(null);
   const [drafts, setDrafts] = useState({});
-  const [error, setError] = useState("");
   const [bootError, setBootError] = useState("");
   const { messages, setMessages, history, openTabs, loadHistory } = useMessages();
   const [typing, setTyping] = useTyping();
   const [connected, setConnected] = useState(false);
   const [lightbox, setLightbox] = useState(null); // { url, name }
   const [settings, setSettings] = useState(loadSettings); // mic/cam/sensitivity prefs
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dialog, setDialog] = useState(null); // null | palette | channel | invite | settings
 
   const updateSettings = useCallback((patch) => {
     setSettings((s) => {
@@ -225,7 +232,7 @@ export default function App() {
           }
           break;
         case "error": {
-          setError(evt.message);
+          toast(evt.message, "error");
           // a refused message goes back into its composer
           const failed = unsentRef.current.get(evt.ref);
           if (failed) {
@@ -264,7 +271,9 @@ export default function App() {
         giveUp = undefined;
         if (callRoomRef.current) {
           const room = callRoomRef.current;
-          ws.send(JSON.stringify({ type: "call.join", channel_id: room, session: callSessionRef.current, resume: true }));
+          ws.send(
+            JSON.stringify({ type: "call.join", channel_id: room, session: callSessionRef.current, resume: true }),
+          );
         }
         unsentRef.current.forEach((evt) => ws.send(JSON.stringify(evt)));
         Promise.all([api("/api/channels"), api("/api/friends")])
@@ -282,7 +291,7 @@ export default function App() {
             });
           })
           .catch((err) => {
-            if (wsRef.current === ws) setError(err.message);
+            if (wsRef.current === ws) toast(err.message, "error");
           })
           .finally(() => {
             friendChanges = null;
@@ -345,7 +354,11 @@ export default function App() {
   const openChannel = useCallback((ch) => {
     openTabs.current.add(ch.id);
     setActiveID(ch.id);
-    setError("");
+  }, []);
+
+  // back to the list of chats, on screens too narrow to show both
+  const closeChat = useCallback(() => {
+    setActiveID(null);
   }, []);
 
   useEffect(() => {
@@ -356,17 +369,14 @@ export default function App() {
     setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] || EMPTY_DRAFT), ...patch } }));
   }, []);
 
-  const createChannel = useCallback(async () => {
-    const name = prompt("New channel name (lowercase letters, numbers, dashes):");
-    if (!name) return;
-    try {
+  const createChannel = useCallback(
+    async (name) => {
       const ch = await api("/api/channels", { method: "POST", body: { name } });
       setChannels((prev) => upsert(prev, ch));
       openChannel(ch);
-    } catch (e) {
-      alert(e.message);
-    }
-  }, [openChannel]);
+    },
+    [openChannel],
+  );
 
   const openDM = useCallback(
     async (other) => {
@@ -375,7 +385,7 @@ export default function App() {
         setChannels((prev) => upsert(prev, ch));
         openChannel(ch);
       } catch (e) {
-        alert(e.message);
+        toast(e.message, "error");
       }
     },
     [openChannel],
@@ -408,6 +418,35 @@ export default function App() {
     setCallRoom(null);
   }, [callChannel, sendEvent, setCallRoom]);
 
+  // how many messages are waiting, visible from any other tab
+  const waiting = Object.values(unread).reduce((sum, n) => sum + n, 0);
+  useEffect(() => {
+    document.title = waiting ? `(${waiting}) cove` : "cove";
+  }, [waiting]);
+
+  // every chat in sidebar order, for the palette and Alt + Up / Down
+  const chats = useMemo(
+    () => [...channels.filter((c) => c.kind === "text"), ...channels.filter((c) => c.kind === "dm")],
+    [channels],
+  );
+
+  useEffect(() => {
+    if (!user) return;
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setDialog((d) => (d === "palette" ? null : d || "palette"));
+      } else if (e.altKey && !dialog && (e.key === "ArrowUp" || e.key === "ArrowDown") && chats.length) {
+        e.preventDefault();
+        const at = chats.findIndex((c) => c.id === activeID);
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        openChannel(chats[at < 0 ? 0 : (at + step + chats.length) % chats.length]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [user, dialog, chats, activeID, openChannel]);
+
   if (booting) return <SplashScreen />;
   if (keyRejected || !getKey()) {
     return <KeyGate rejected={keyRejected} />;
@@ -419,8 +458,54 @@ export default function App() {
 
   const callChannelObj = channels.find((c) => c.id === callChannel) || null;
 
+  const closeDialog = () => setDialog(null);
+
+  function paletteItems() {
+    const icon = (Icon) => <Icon className="h-4 w-4" />;
+    const callHere = active && !callChannel && connected;
+    const places = chats.map((ch) => {
+      const dm = ch.kind === "dm";
+      const friend = dm && friends.find((f) => f.id === ch.peer?.id);
+      const name = dm ? friend?.name || ch.peer?.name || "direct message" : ch.name;
+      return {
+        id: ch.id,
+        group: unread[ch.id] ? "Unread" : dm ? "Direct messages" : "Channels",
+        name,
+        icon: dm ? <Avatar id={ch.peer?.id} name={name} presence={presenceOf(friend)} /> : icon(IconHash),
+        note: unread[ch.id] ? `${unread[ch.id]} new` : "",
+        run: () => openChannel(ch),
+      };
+    });
+    const written = new Set(chats.map((ch) => ch.peer?.id));
+    const people = friends
+      .filter((f) => !written.has(f.id))
+      .map((f) => ({
+        id: f.id,
+        group: "Direct messages",
+        name: f.name,
+        icon: <Avatar id={f.id} name={f.name} presence={presenceOf(f)} />,
+        run: () => openDM(f),
+      }));
+    const actions = [
+      callHere && { id: "call", name: "Start or join the call here", icon: icon(IconPhone), run: joinCall },
+      callChannel && { id: "leave", name: "Leave call", icon: icon(IconPhoneOff), run: leaveCall },
+      { id: "channel", name: "Create a channel", icon: icon(IconPlus), run: () => setDialog("channel") },
+      { id: "invite", name: "Invite a friend", icon: icon(IconUserPlus), run: () => setDialog("invite") },
+      {
+        id: "members",
+        name: settings.memberList ? "Hide members" : "Show members",
+        icon: icon(IconUsers),
+        run: () => updateSettings({ memberList: !settings.memberList }),
+      },
+      { id: "settings", name: "Settings", icon: icon(IconSettings), run: () => setDialog("settings") },
+    ];
+    places.sort((a, b) => (b.group === "Unread") - (a.group === "Unread"));
+    return [...places, ...people, ...actions.filter(Boolean).map((a) => ({ ...a, group: "Actions" }))];
+  }
+
+  // on a phone there is room for one thing: the open chat, or the list
   return (
-    <div className="flex h-full">
+    <div className="flex h-full overflow-hidden">
       <Sidebar
         me={user}
         channels={channels}
@@ -428,50 +513,79 @@ export default function App() {
         active={active}
         connected={connected}
         unread={unread}
+        rosters={rosters}
+        callChannel={callChannel}
         onSelect={openChannel}
-        onCreateChannel={createChannel}
+        onCreateChannel={() => setDialog("channel")}
         onOpenDM={openDM}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenPalette={() => setDialog("palette")}
+        onOpenSettings={() => setDialog("settings")}
       />
-      <main className="flex min-w-0 flex-1 flex-col bg-ink">
-        {error && (
-          <div className="flex items-center justify-between gap-3 border-b border-bad/25 px-5 py-2 text-sm text-bad">
-            <span role="alert">{error}</span>
-            <button onClick={() => setError("")}>Dismiss</button>
-          </div>
-        )}
-        {!connected && active && (
-          <div className="fade-in border-b border-warn/20 bg-warn/10 px-4 py-1 text-center font-ui text-xs text-warn">
-            Connection lost — reconnecting…
-          </div>
-        )}
-        {active ? (
-          <Chat
-            key={active.id}
-            userID={user.id}
+      {/* the conversation and its members sit on one raised card */}
+      <div
+        className={
+          "flex flex-1 overflow-hidden bg-ground max-md:animate-slide md:my-2 md:mr-2 md:rounded-2xl md:border md:border-line " +
+          (active ? "" : "max-md:hidden")
+        }
+      >
+        <main className="flex min-w-0 flex-1 flex-col">
+          <Fold>
+            {!connected && active && (
+              <div
+                role="status"
+                className="flex items-center justify-center gap-2 border-b border-warn/20 bg-warn/10 py-1.5 font-ui text-xs text-warn"
+              >
+                <span className="h-1.5 w-1.5 animate-breathe rounded-full bg-warn" />
+                Connection lost, reconnecting
+              </div>
+            )}
+          </Fold>
+          {active ? (
+            <Chat
+              key={active.id}
+              userID={user.id}
+              friends={friends}
+              channel={active}
+              messages={messages[active.id] || EMPTY_LIST}
+              history={history[active.id]}
+              onLoadHistory={(before) => loadHistory(active.id, before)}
+              draft={drafts[active.id] || EMPTY_DRAFT}
+              onDraftChange={(patch) => updateDraft(active.id, patch)}
+              typing={typing[active.id] || {}}
+              connected={connected}
+              callActive={callChannel === active.id}
+              callMembers={(rosters[active.id]?.length || 0) + Number(callChannel === active.id)}
+              inOtherCall={!!callChannel && callChannel !== active.id}
+              onSend={sendEvent}
+              membersOpen={settings.memberList}
+              onToggleMembers={() => updateSettings({ memberList: !settings.memberList })}
+              onBack={closeChat}
+              onJoinCall={joinCall}
+              onOpenLightbox={(url, name) => setLightbox({ url, name })}
+            />
+          ) : (
+            <div className="m-auto grid justify-items-center gap-4 p-6 text-center">
+              <p className="text-soft">Pick a channel to start chatting</p>
+              <button onClick={() => setDialog("palette")} className="btn">
+                Jump to… <span className="kbd">{PALETTE_KEY}</span>
+              </button>
+            </div>
+          )}
+        </main>
+        {active?.kind === "text" && (
+          <MemberList
+            open={settings.memberList}
+            me={user}
             friends={friends}
-            channel={active}
-            messages={messages[active.id] || EMPTY_LIST}
-            history={history[active.id]}
-            onLoadHistory={(before) => loadHistory(active.id, before)}
-            draft={drafts[active.id] || EMPTY_DRAFT}
-            onDraftChange={(patch) => updateDraft(active.id, patch)}
-            typing={typing[active.id] || {}}
+            channels={channels}
+            rosters={rosters}
+            callChannel={callChannel}
             connected={connected}
-            callActive={callChannel === active.id}
-            callMembers={(rosters[active.id]?.length || 0) + Number(callChannel === active.id)}
-            inOtherCall={!!callChannel && callChannel !== active.id}
-            onSend={sendEvent}
-            onJoinCall={joinCall}
-            onOpenLightbox={(url, name) => setLightbox({ url, name })}
+            onOpenDM={openDM}
+            onInvite={() => setDialog("invite")}
           />
-        ) : (
-          <div className="fade-in flex flex-1 flex-col items-center justify-center gap-2 text-center">
-            <IconMessageSquare className="h-5 w-5 text-faint" />
-            <p className="text-sm text-mute">Pick a channel to start chatting</p>
-          </div>
         )}
-      </main>
+      </div>
       {callChannelObj && (
         <CallPanel
           key={`${callChannel}:${callSession}`}
@@ -484,17 +598,25 @@ export default function App() {
           onLeave={leaveCall}
         />
       )}
-      {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
-      {settingsOpen && (
-        <Settings
-          settings={settings}
-          onChange={updateSettings}
-          friends={friends}
-          onAddFriend={addFriend}
-          onRemoveFriend={removeFriend}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
+      <Leave>
+        {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
+      </Leave>
+      <Leave>{dialog === "palette" && <CommandPalette items={paletteItems()} onClose={closeDialog} />}</Leave>
+      <Leave>{dialog === "channel" && <CreateChannel onCreate={createChannel} onClose={closeDialog} />}</Leave>
+      <Leave>{dialog === "invite" && <InviteDialog onAddFriend={addFriend} onClose={closeDialog} />}</Leave>
+      <Leave>
+        {dialog === "settings" && (
+          <Settings
+            settings={settings}
+            onChange={updateSettings}
+            friends={friends}
+            onAddFriend={addFriend}
+            onRemoveFriend={removeFriend}
+            onClose={closeDialog}
+          />
+        )}
+      </Leave>
+      <Toasts />
     </div>
   );
 }

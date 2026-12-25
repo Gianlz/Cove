@@ -1,3 +1,4 @@
+import Avatar from "../../components/Avatar";
 import { IconMaximize, IconMicOff, IconMonitor, IconRestore, IconVolume, IconVolumeOff } from "../../components/icons";
 
 // One floating participant window: draggable header, video (or initial
@@ -5,6 +6,7 @@ import { IconMaximize, IconMicOff, IconMonitor, IconRestore, IconVolume, IconVol
 export default function ParticipantTile({
   g,
   isMe,
+  id,
   name,
   ready,
   micOn,
@@ -23,10 +25,8 @@ export default function ParticipantTile({
     <div
       onPointerDownCapture={onBringToFront}
       className={
-        "pop-in pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl bg-card ring-1 transition-shadow duration-200 " +
-        (talking
-          ? "ring-2 ring-ok shadow-[0_0_0_3px_rgba(115,168,139,0.3),0_18px_40px_rgba(0,0,0,0.5)]"
-          : "ring-white/10 shadow-[0_18px_40px_rgba(0,0,0,0.5)]")
+        "pointer-events-auto absolute flex flex-col overflow-hidden animate-pop rounded-xl border bg-side shadow-float transition-[border-color,box-shadow] duration-200 " +
+        (talking ? "border-ok ring-3 ring-ok/25" : "border-edge")
       }
       style={{ left: g.x, top: g.y, width: g.w, height: g.h, zIndex: g.z }}
     >
@@ -34,16 +34,18 @@ export default function ParticipantTile({
         onPointerDown={(e) => onGesture(e, "move")}
         onDoubleClick={onToggleMax}
         title="Drag to move · double-click to maximize"
-        className="flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-2 border-b border-white/[0.08] bg-pop px-2 active:cursor-grabbing"
+        className="flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-2 bg-field pl-3 active:cursor-grabbing"
       >
-        <span
-          className={
-            "h-2 w-2 shrink-0 rounded-full " + (isMe && !ready ? "bg-warn" : "bg-ok") + (talking ? " pulse-soft" : "")
-          }
-        />
-        <span className="truncate font-ui text-xs font-semibold text-bright">{name}</span>
+        <span className="truncate text-xs font-medium text-ink">{name}</span>
         {isMe && !micOn && <IconMicOff className="h-3 w-3 shrink-0 text-bad" />}
-        {screen && <IconMonitor className="h-3 w-3 shrink-0 text-ok" />}
+        <span className={"shrink-0 font-ui text-[11px] " + (talking ? "text-ok" : "text-soft")}>
+          {isMe && !ready ? "connecting" : isMe && !micOn ? "muted" : talking ? "talking" : ""}
+        </span>
+        {screen && (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-ok">
+            <IconMonitor className="h-3 w-3" /> sharing
+          </span>
+        )}
         <div className="flex-1" />
         {!isMe && (
           <button
@@ -54,8 +56,8 @@ export default function ParticipantTile({
             aria-label={muted ? `Audio for ${name} (muted)` : `Audio for ${name}`}
             aria-expanded={volumeOpen}
             className={
-              "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/[0.06] " +
-              (muted ? "text-bad" : "text-mute hover:text-bright")
+              "flex h-8 w-8 shrink-0 items-center justify-center rounded-sm -outline-offset-3 " +
+              (muted ? "text-bad" : "text-soft hover:text-ink")
             }
           >
             {muted ? <IconVolumeOff className="h-4 w-4" /> : <IconVolume className="h-4 w-4" />}
@@ -66,12 +68,12 @@ export default function ParticipantTile({
           onClick={onToggleMax}
           title={g.max ? "Restore size" : "Maximize"}
           aria-label={g.max ? "Restore size" : "Maximize"}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition hover:bg-white/[0.06] hover:text-bright"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-soft -outline-offset-3 hover:text-ink"
         >
           {g.max ? <IconRestore className="h-4 w-4" /> : <IconMaximize className="h-4 w-4" />}
         </button>
       </div>
-      <div className="relative min-h-0 flex-1 bg-deep" onDoubleClick={onToggleMax}>
+      <div className="relative min-h-0 flex-1" onDoubleClick={onToggleMax}>
         <video
           autoPlay
           playsInline
@@ -83,10 +85,8 @@ export default function ParticipantTile({
           }
         />
         {!hasVideo && (
-          <div className="absolute inset-0 flex items-center justify-center bg-deep">
-            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-line font-ui text-lg font-bold text-dim">
-              {name[0].toUpperCase()}
-            </span>
+          <div className="absolute inset-0 flex items-center justify-center bg-side">
+            <Avatar id={id} name={name} size="xl" />
           </div>
         )}
         {/* resize zones: right edge, bottom edge, corner (with a subtle grip) */}
@@ -102,7 +102,7 @@ export default function ParticipantTile({
           onPointerDown={(e) => onGesture(e, "se")}
           className="absolute bottom-0 right-0 z-20 flex h-4 w-4 cursor-nwse-resize touch-none items-end justify-end"
         >
-          <span aria-hidden="true" className="m-1 h-2 w-2 border-b border-r border-white/25" />
+          <span aria-hidden="true" className="m-1 h-2 w-2 border-b border-r border-soft" />
         </div>
       </div>
     </div>

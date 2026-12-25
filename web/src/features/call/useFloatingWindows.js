@@ -1,5 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 
+// Size of a new window: it covers the member list, not the conversation.
+const SPAWN = { w: 240, h: 180, gap: 12 };
+const SPAWN_PHONE = { w: 116, h: 112, gap: 8 };
+
+// Where the i-th new window goes. Wide screens fill columns from the top right;
+// phones fill rows, so the windows stay in a strip above the messages.
+function spawnPlace(i) {
+  const phone = window.innerWidth < 768;
+  const { w, h, gap } = phone ? SPAWN_PHONE : SPAWN;
+  const perLine = phone
+    ? Math.max(1, Math.floor((window.innerWidth - 16) / (w + gap)))
+    : Math.max(1, Math.floor((window.innerHeight - 88) / (h + gap)));
+  const along = i % perLine;
+  const across = Math.floor(i / perLine);
+  const [col, row] = phone ? [along, across] : [across, along];
+  return {
+    x: Math.max(8, window.innerWidth - (phone ? 12 : 20) - w - col * (w + gap)),
+    y: (phone ? 64 : 76) + row * (h + gap),
+    w,
+    h,
+  };
+}
+
 // Hyprland-style window manager state for the call UI: one floating window per
 // participant (key "me" | peer id -> {x, y, w, h, z, max}) plus a draggable dock.
 // Placed windows are never moved by the app, only spawned and kept fitted.
@@ -8,12 +31,10 @@ export default function useFloatingWindows(peers) {
   const [tiles, setTiles] = useState({});
   const [dockPos, setDockPos] = useState(null); // null = default bottom-left spot
   const zTop = useRef(1);
-  const spawnCount = useRef(0);
   const dockRef = useRef(null);
   const stopGesture = useRef(null);
 
-  // every participant gets a floating window; new ones cascade in from the
-  // top-right, placed windows are never moved by the app
+  // every participant gets a floating window in the first free place; placed windows are never moved by the app
   useEffect(() => {
     setTiles((t) => {
       const want = ["me", ...peers.map((p) => String(p.id))];
@@ -24,12 +45,12 @@ export default function useFloatingWindows(peers) {
           next[k] = t[k];
           continue;
         }
-        const i = spawnCount.current++;
+        const taken = Object.values({ ...t, ...next });
+        let slot = 0;
+        while (slot < want.length && taken.some((g) => g.x === spawnPlace(slot).x && g.y === spawnPlace(slot).y))
+          slot++;
         next[k] = {
-          x: Math.max(16, window.innerWidth - 344 - (i % 5) * 24),
-          y: 24 + (i % 5) * 24,
-          w: 320,
-          h: 212,
+          ...spawnPlace(slot),
           z: ++zTop.current,
           max: null,
         };

@@ -3,8 +3,10 @@ const KEY = "cove.settings.v1";
 
 export const DEFAULTS = {
   notifications: false, // browser notifications for new messages
+  memberList: true, // show who is online beside a channel
   messageSound: true, // chime for a new message in a chat you aren't looking at
   micId: "", // "" = system default
+  avoidBluetoothMic: true, // with the default mic: skip a Bluetooth headset's, it ruins its sound
   camId: "",
   speakerId: "", // "" = system default output
   threshold: 0.02, // RMS that trips the green talking ring

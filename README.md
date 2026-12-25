@@ -87,6 +87,14 @@ are offline or the folder is not writable, Cove just starts the version you
 have. Builds from source never update themselves. `cove --version` prints the
 version.
 
+### As a Mac app
+
+`./deploy/macos/install.sh` builds Cove from this folder and installs
+`/Applications/Cove.app`. Opening it starts Cove, clicking its Dock icon opens
+the page again, and quitting it stops Cove. This build is stamped with the
+newest release tag, so unlike other source builds it does update itself, to the
+first release newer than that tag.
+
 ## Configuration
 
 Everything works with no settings. These environment variables exist for when
